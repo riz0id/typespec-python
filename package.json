@@ -1,0 +1,55 @@
+{
+  "name": "typespec-python",
+  "version": "0.1.0",
+  "description": "TypeSpec emitter that generates Python code",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "tspMain": "lib/main.tsp",
+  "exports": {
+    ".": {
+      "typespec": "./lib/main.tsp",
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    },
+    "./*.js": {
+      "types": "./dist/src/*.d.ts",
+      "default": "./dist/src/*.js"
+    },
+    "./*": {
+      "types": "./dist/src/*.d.ts",
+      "default": "./dist/src/*.js"
+    }
+  },
+  "files": [
+    "dist/src",
+    "lib"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "peerDependencies": {
+    "@typespec/compiler": "^1.19.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.20.8",
+    "@typespec/compiler": "^1.19.0",
+    "eslint": "^9.39.5",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0"
+  },
+  "scripts": {
+    "build": "tsc -p . && tsc -p test/consumer",
+    "watch": "tsc -p . --watch",
+    "clean": "rm -rf dist",
+    "test": "node --test 'dist/test/**/*.test.js'",
+    "test:py": "bash scripts/py-check.sh",
+    "format": "prettier --write src test scripts eslint.config.js package.json .prettierrc.json && tsp format \"lib/**/*.tsp\" \"test/**/*.tsp\"",
+    "lint": "eslint .",
+    "format:check": "prettier --check src test scripts eslint.config.js package.json .prettierrc.json && tsp format --check \"lib/**/*.tsp\" \"test/**/*.tsp\"",
+    "check": "npm run format:check && npm run lint && npm run build && npm test && npm run test:py"
+  },
+  "private": true
+}

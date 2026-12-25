@@ -1,0 +1,35 @@
+import { createTester } from "@typespec/compiler/testing";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+/** The package root, which holds `package.json` and `node_modules/typespec-python`. */
+export const packageRoot = resolve(here, "../..");
+
+/** Golden fixtures live in `test/fixtures/<name>/`: TypeSpec sources, plus `expected/` Python files. */
+export const fixturesRoot = resolve(packageRoot, "test/fixtures");
+
+/**
+ * TypeSpec files shared by several fixtures, in `test/shared/`. The golden runner makes them
+ * available to every fixture under `shared/`, and a fixture uses one by importing it.
+ */
+export const sharedRoot = resolve(packageRoot, "test/shared");
+
+/**
+ * Compiles TypeSpec files with the emitter selected and `import "typespec-python"` added to
+ * `main.tsp`. Returns the emitter result and every diagnostic.
+ */
+export const pythonTester = createTester(packageRoot, {
+  libraries: ["typespec-python"],
+}).importLibraries();
+
+/** The codes of diagnostics, without the library prefix, sorted. */
+export function diagnosticCodes(diagnostics: readonly { code: string }[]): string[] {
+  return diagnostics.map((d) => d.code.replace("typespec-python/", "")).sort();
+}
+
+/** The emitter, selected for the compiled program, with the emitter options given. */
+export function emitPython(options?: Record<string, unknown>) {
+  return pythonTester.emit("typespec-python", options);
+}

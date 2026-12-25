@@ -1,0 +1,47 @@
+from __future__ import annotations
+
+import builtins
+import dataclasses
+
+__all__ = [
+    "DecoratorOrder",
+    "OptionOrder",
+    "Plain",
+]
+
+
+@dataclasses.dataclass(frozen=False, kw_only=True)
+class Plain:
+    name: str
+
+
+@dataclasses.dataclass(eq=False, kw_only=True)
+class DecoratorOrder(builtins.Exception, Plain):
+    """Its own decorator overrides the option."""
+
+    code: str
+
+    __eq__ = builtins.object.__eq__
+    __hash__ = builtins.object.__hash__
+
+    def __str__(self) -> str:
+        return builtins.repr(self)
+
+    def __reduce__(self) -> tuple[object, ...]:
+        return (type(self).__new__, (type(self),), self.__dict__)
+
+
+@dataclasses.dataclass(eq=False, kw_only=True)
+class OptionOrder(Plain, builtins.Exception):
+    """No decorator: the option decides, so the exception comes after the model."""
+
+    code: str
+
+    __eq__ = builtins.object.__eq__
+    __hash__ = builtins.object.__hash__
+
+    def __str__(self) -> str:
+        return builtins.repr(self)
+
+    def __reduce__(self) -> tuple[object, ...]:
+        return (type(self).__new__, (type(self),), self.__dict__)

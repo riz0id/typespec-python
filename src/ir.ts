@@ -1,0 +1,216 @@
+/**
+ * Plain-data model of the Python output. The collector builds it from the TypeSpec program, the
+ * analysis checks it, and the renderer prints it. Nothing here depends on the compiler.
+ */
+
+import type { EnumBase } from "./names.js";
+
+/** Docstring or comment text, one entry per line. Lines are copied unchanged. */
+export type PyDoc = string[];
+
+/**
+ * A Python type annotation.
+ *
+ * `module` qualifies a name that is not declared in the module being printed: a standard-library
+ * type (`datetime.date`) or a generated module (`pets.cats.Cat`). It is absent for builtins and for
+ * names declared in the module itself.
+ */
+export type PyType =
+  | {
+      kind: "con";
+      module?: string;
+      name: string;
+      args: PyType[];
+    }
+  | { kind: "var"; name: string }
+  | { kind: "list"; elem: PyType }
+  | { kind: "dict"; key: PyType; value: PyType }
+  | { kind: "tuple"; items: PyType[] }
+  | { kind: "union"; items: PyType[] }
+  | { kind: "literal"; values: PyLiteralValue[] }
+  | { kind: "none" };
+
+/**
+ * One value of a `typing.Literal`. Literal types merge into one `Literal` that holds all their values, so
+ * the union `"a" | "b"` is `typing.Literal["a", "b"]`.
+ */
+export type PyLiteralValue =
+  | { kind: "str"; value: string }
+  | { kind: "int"; text: string }
+  | { kind: "bool"; value: boolean }
+  | { kind: "member"; enum: Extract<PyType, { kind: "con" }>; name: string };
+
+/**
+ * The default value of a field, as a Python value. `decimal` is written as a `decimal.Decimal` made from its exact
+ * text. `member` is a member of an enum, which the module must be able to name. `list`, `dict` and `object` are
+ * collections and class instances, which a field takes through `dataclasses.field(default_factory=...)`, so each
+ * instance has its own. An `object` is a call of its model's class with keyword arguments. A `tuple` is immutable, so
+ * it is written inline unless one of its items is a collection or a class instance. A `call` is a value of a scalar the
+ * emitter writes as a `typing.NewType`, which takes it by a call: `Id("a")`. It goes through `default_factory` as well.
+ */
+export type PyDefault =
+  | { kind: "str"; value: string }
+  | { kind: "number"; text: string }
+  | { kind: "bool"; value: boolean }
+  | { kind: "none" }
+  | { kind: "decimal"; text: string }
+  | { kind: "member"; enum: Extract<PyType, { kind: "con" }>; name: string }
+  | { kind: "list"; items: PyDefault[] }
+  | { kind: "tuple"; items: PyDefault[] }
+  | { kind: "dict"; entries: { key: string; value: PyDefault }[] }
+  | { kind: "object"; type: Extract<PyType, { kind: "con" }>; args: { name: string; value: PyDefault }[] }
+  | { kind: "call"; type: Extract<PyType, { kind: "con" }>; value: PyDefault };
+
+/**
+ * A bound from a constraint decorator, checked in `__post_init__`. The subject is the field's value, or the
+ * length of a string or array field. The renderer writes a `decimal.Decimal` bound as a `Decimal`, so that
+ * the comparison is exact.
+ */
+export interface PyCheck {
+  /** What the bound applies to: the value of a numeric field, or the length of a string or array field. */
+  subject: "value" | "length";
+  /** Whether the bound is a lower bound (`@minValue`, `@minLength`) or an upper bound. */
+  side: "min" | "max";
+  /** Whether the bound is excluded from the range (`@minValueExclusive`, `@maxValueExclusive`). */
+  exclusive: boolean;
+  /** The number, as TypeSpec spells it in decimal notation, such as `-1` or `0.1`. */
+  value: string;
+  /** Whether the field is a `decimal.Decimal`. Only a value bound on a decimal field is one. */
+  decimal: boolean;
+}
+
+export interface PyField {
+  name: string;
+  type: PyType;
+  /** Written `= None`. Set for an optional TypeSpec property. */
+  optional: boolean;
+  /** The default the property declares, written in place of `None` when it is set. */
+  default?: PyDefault;
+  doc?: PyDoc;
+  /** The constraint decorators of the property, lower bounds first, each checked in `__post_init__`. */
+  checks?: PyCheck[];
+  /** Set by `@secret`: the field is left out of `repr()`, so it does not reach a log. */
+  secret?: boolean;
+  /**
+   * Set for a property whose type is an instance of a template that defaults a property to a template parameter. The
+   * instance is written as a `typing.ClassVar` holding the instance, since a Python default cannot read a type argument.
+   */
+  classVar?: boolean;
+  /**
+   * Set for a field the class inherits from a generated base class. The class checks it in `__post_init__`, but does
+   * not declare it again. A field of a base class the emitter does not write is not listed at all.
+   */
+  inherited?: boolean;
+}
+
+/**
+ * A PEP 695 type parameter of a class or alias. `bound` is the template parameter's `extends` constraint, written
+ * `T: Bound`. `default` is its default, written `T = Default`, which needs Python 3.13.
+ */
+export interface PyTypeParam {
+  name: string;
+  bound?: PyType;
+  default?: PyType;
+}
+
+/**
+ * A dataclass, which a model, a union variant or an object-literal union variant becomes. `base` is the class of the
+ * model it extends. An error model is an exception, so `exception` is set and the class is not frozen. The root of an
+ * error hierarchy is an error whose base, if it has one, is not an error: `errorRoot` is set, the class inherits from
+ * `builtins.Exception` before `base`, and it defines the error methods. `redeclares` is set when the class redeclares
+ * a field of a generated base class.
+ */
+export interface PyDataclass {
+  kind: "dataclass";
+  name: string;
+  params: PyTypeParam[];
+  fields: PyField[];
+  doc?: PyDoc;
+  exported: boolean;
+  base?: PyType;
+  redeclares?: boolean;
+  /** Set for an error model, whose class is an exception and so is not frozen. */
+  exception?: boolean;
+  /** Set for the first error of its `extends` chain, whose class names `builtins.Exception` as a base. */
+  errorRoot?: boolean;
+  /** For an error root: whether `builtins.Exception` comes before or after the model base. Absent means before. */
+  errorOrder?: "before" | "after";
+  /** Whether the class is frozen. Absent means frozen. A mutable class is `false`. Not set for an exception. */
+  frozen?: boolean;
+  /** Set by `@python_str`: the parts of the class's `__str__`. For an error root it replaces the repr. */
+  str?: PyStrPart[];
+}
+
+/**
+ * One part of a `@python_str` format: literal text, or a field of the class with an optional conversion (`r`, `s` or
+ * `a`) and a format spec. The renderer writes the parts as an f-string over `self`.
+ */
+export type PyStrPart = { text: string } | { field: string; conv?: "r" | "s" | "a"; spec?: string };
+
+/** An `enum` subclass. Each member's value is a Python literal. */
+export interface PyEnum {
+  kind: "enum";
+  name: string;
+  /** The `enum` base class: `Enum` unless `@python_enum` chose another. */
+  base: EnumBase;
+  /** Without a value the member is `enum.auto()` (IntEnum, Flag, IntFlag). */
+  members: { name: string; value?: string | number; doc?: PyDoc }[];
+  doc?: PyDoc;
+  exported: boolean;
+}
+
+export interface PyParam {
+  name: string;
+  type: PyType;
+  optional: boolean;
+}
+
+export interface PyMethod {
+  name: string;
+  params: PyParam[];
+  returns: PyType;
+  doc?: PyDoc;
+}
+
+/** A `typing.Protocol` class, which an interface becomes. Its operations are the methods. */
+export interface PyProtocol {
+  kind: "protocol";
+  name: string;
+  params: PyTypeParam[];
+  /** The protocols this one extends, listed before `typing.Protocol`. */
+  bases: PyType[];
+  methods: PyMethod[];
+  doc?: PyDoc;
+  exported: boolean;
+}
+
+/** A PEP 695 `type` alias. Named unions and aliases become these. */
+export interface PyAlias {
+  kind: "alias";
+  name: string;
+  params: PyTypeParam[];
+  target: PyType;
+  doc?: PyDoc;
+  exported: boolean;
+}
+
+/**
+ * A `typing.NewType`, which a scalar that extends another becomes: `scalar Id extends string` is
+ * `Id = typing.NewType("Id", str)`. It is a distinct subtype of `base` to a type checker, and `base` itself at run time.
+ */
+export interface PyNewType {
+  kind: "newtype";
+  name: string;
+  /** The class the new type is a subtype of: the Python type of the scalar it extends. */
+  base: PyType;
+  doc?: PyDoc;
+  exported: boolean;
+}
+
+export type PyDecl = PyDataclass | PyEnum | PyProtocol | PyAlias | PyNewType;
+
+export interface PyModule {
+  /** Dotted Python module name, such as `pets.dogs`. */
+  name: string;
+  decls: PyDecl[];
+}
