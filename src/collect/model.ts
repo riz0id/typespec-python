@@ -22,6 +22,7 @@ import { docOf } from "./docs.js";
 import { CONSTRAINT_DECORATORS, convertConstraints } from "./constraints.js";
 import { valueLevelName } from "./naming.js";
 import { convertStr } from "./str.js";
+import { importsHttp, WIRE_DECORATORS, wireOf } from "./wire.js";
 import {
   builtinScalarOf,
   elementOf,
@@ -394,12 +395,13 @@ export function convertFields(ctx: CollectContext, model: Model, module: string,
 
   const fields: PyField[] = [];
   const origins = new Map<string, number>();
+  const decorators = importsHttp(ctx.program) ? [...CONSTRAINT_DECORATORS, ...WIRE_DECORATORS] : CONSTRAINT_DECORATORS;
   let failed = false;
   for (const prop of walkPropertiesInherited(model)) {
     const inherited = base !== undefined && model.properties.get(prop.name) !== prop;
     if (inherited && prop.model !== undefined && !isGenerated(ctx, prop.model)) continue;
     ctx.beginMember();
-    checkMember(ctx, prop.node, CONSTRAINT_DECORATORS);
+    checkMember(ctx, prop.node, decorators);
     // A property of type `never` means the model does not have it, so the emitter writes no field for it. Python cannot
     // remove a field its base class declares, so a `never` that redeclares one of those is reported instead.
     if (isNeverType(prop.type)) {
@@ -466,6 +468,7 @@ export function convertFields(ctx: CollectContext, model: Model, module: string,
       doc: docWithNotes(docOf(ctx, prop, prop.node), [...new Set(ctx.pendingNotes)]),
       ...constraints,
       inherited,
+      ...wireOf(ctx.program, prop, name),
     });
   }
   return failed ? undefined : fields;

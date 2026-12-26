@@ -64,10 +64,21 @@ function docBlock(doc: PyDoc | undefined): string[] {
   return doc ? docstring(doc, "    ") : [];
 }
 
+/** The entries of a field's `metadata` for the HTTP runtime: its JSON name and its response header. */
+function metadataEntries(field: PyField): Item[] {
+  const entries: Item[] = [];
+  if (field.jsonName !== undefined)
+    entries.push({ label: `${pyString("json")}: `, value: atom(pyString(field.jsonName)) });
+  if (field.header !== undefined)
+    entries.push({ label: `${pyString("header")}: `, value: atom(pyString(field.header)) });
+  return entries;
+}
+
 /**
- * The call of a field that takes `dataclasses.field(...)`, because it has a factory or is `@secret`. A factory is
- * `default_factory=`, and any other default is `default=`: the property's own value, or `None` for an optional property.
- * A `@secret` field adds `repr=False`, so `repr()` leaves it out.
+ * The call of a field that takes `dataclasses.field(...)`, because it has a factory, is `@secret`, or has a wire name.
+ * A factory is `default_factory=`, and any other default is `default=`: the property's own value, or `None` for an
+ * optional property. A `@secret` field adds `repr=False`, so `repr()` leaves it out. A JSON name or a response header
+ * is `metadata=`, which the HTTP runtime reads.
  */
 function fieldCall(field: PyField, ctx: RenderContext): Doc {
   const items: Item[] = [];
@@ -79,13 +90,15 @@ function fieldCall(field: PyField, ctx: RenderContext): Doc {
     if (value !== undefined) items.push({ label: "default=", value });
   }
   if (field.secret) items.push(plain(atom("repr=False")));
+  const metadata = metadataEntries(field);
+  if (metadata.length > 0) items.push({ label: "metadata=", value: group("{", "}", metadata) });
   return group("dataclasses.field(", ")", items);
 }
 
 /**
  * The line of a field: its name, its type and its default. The default is the property's own value when it has one,
- * else `None` for an optional property. A field with a factory, or a `@secret` field, is a `dataclasses.field(...)` call,
- * wrapped as `ruff format` wraps it when the line is too long.
+ * else `None` for an optional property. A field with a factory, a `@secret` field, or a field with a wire name is a
+ * `dataclasses.field(...)` call, wrapped as `ruff format` wraps it when the line is too long.
  */
 function fieldLines(field: PyField, type: string, ctx: RenderContext): string[] {
   const head = `    ${field.name}: ${type}`;
@@ -94,7 +107,8 @@ function fieldLines(field: PyField, type: string, ctx: RenderContext): string[] 
     const value = field.default !== undefined ? renderDefault(field.default, ctx) : undefined;
     return [value === undefined ? head : `${head} = ${value}`];
   }
-  if (!field.secret && !(field.default !== undefined && isFactoryDefault(field.default))) {
+  const factory = field.default !== undefined && isFactoryDefault(field.default);
+  if (!field.secret && !factory && field.jsonName === undefined && field.header === undefined) {
     const value = field.default !== undefined ? renderDefault(field.default, ctx) : field.optional ? "None" : undefined;
     return [value === undefined ? head : `${head} = ${value}`];
   }
@@ -445,14 +459,14 @@ function responseTypeExpr(type: PyType, ctx: RenderContext): string {
 
 /**
  * One method of a client. It passes its verb, its URL, its return type, itself and its `locals()` to `call`, and the
- * placements of its parameters when some do not take the default. A return type that is not a class goes through
- * `call_any`, and the result is cast to it. A method that returns `None` awaits the call without returning it.
+ * placements of its parameters when some do not take the default. A return type that is not a class is an `object` from
+ * `call`, and the result is cast to it. A method that returns `None` awaits the call without returning it.
  */
 function renderClientMethod(method: PyClientMethod, decl: PyClient, ctx: RenderContext): string[] {
   const returns = renderType(method.returns, ctx);
   const signature = defLines("    ", `async def ${method.name}`, ["self", ...paramTexts(method.params, ctx)], returns);
   const args: Item[] = [
-    pyString(method.verb),
+    `${renderType(decl.verbs, ctx)}.${method.verb}`,
     `self.${decl.urlField} + ${pyString(method.path)}`,
     responseTypeExpr(method.returns, ctx),
     `self.${method.name}`,
@@ -465,13 +479,14 @@ function renderClientMethod(method: PyClientMethod, decl: PyClient, ctx: RenderC
     }));
     args.push(plain(group("{", "}", entries)));
   }
+  if (method.auth !== undefined) args.push({ label: "auth=", value: atom(pyString(method.auth)) });
   let body: string[];
   if (method.returns.kind === "none") {
     body = layoutLines("        ", "await ", group("self.call(", ")", args), "");
   } else if (method.classReturn) {
     body = layoutLines("        ", "return await ", group("self.call(", ")", args), "");
   } else {
-    const call = group("await self.call_any(", ")", args);
+    const call = group("await self.call(", ")", args);
     body = layoutLines("        ", "return ", group("typing.cast(", ")", [plain(atom(returns)), plain(call)]), "");
   }
   return [...signature, ...(method.doc ? docstring(method.doc, "        ") : []), ...body];
@@ -515,7 +530,7 @@ function renderClient(decl: PyClient, ctx: RenderContext): string[] {
           ),
         ];
   return classLines(
-    ["@dataclasses.dataclass(kw_only=True, eq=False, repr=False)", `class ${decl.name}(${base}):`],
+    ["@dataclasses.dataclass(init=False, kw_only=True, eq=False, repr=False)", `class ${decl.name}(${base}):`],
     [
       docBlock(decl.doc),
       urlField,

@@ -88,4 +88,11 @@ namespace Python.Http {
    */
   @extern_python("typespec_python.http.AsyncServiceClient")
   model AsyncServiceClient {}
+
+  /**
+   * The HTTP methods, `typespec_python.verbs.Verbs`, from the `typespec-python-runtime` package. A client method
+   * passes its verb to `call` as a member, such as `Verbs.GET`.
+   */
+  @extern_python("typespec_python.verbs.Verbs")
+  enum Verbs {}
 }

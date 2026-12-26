@@ -16,7 +16,13 @@ import { checkDeclarationDirectives, checkDecorators, checkPythonNameTargets } f
 import { CollectContext, type DiagnosticSink, type Entry } from "./context.js";
 import { convertAlias, declareAlias, findAliasSites, type AliasSite } from "./alias.js";
 import { convertEnum } from "./enum.js";
-import { finishClients, HTTP_INTERFACE_DECORATORS, httpOperationsOf, httpRuntimeDeclarations } from "./http.js";
+import {
+  finishClients,
+  HTTP_INTERFACE_DECORATORS,
+  httpOperationsOf,
+  httpRuntimeDeclarations,
+  isAuthScheme,
+} from "./http.js";
 import { convertInterface } from "./interface.js";
 import { convertModel } from "./model.js";
 import { typeLevelName } from "./naming.js";
@@ -147,6 +153,8 @@ function declareNamespace(ctx: CollectContext, ns: Namespace, conversions: Conve
   for (const type of [...ns.models.values(), ...ns.enums.values(), ...ns.unions.values(), ...ns.interfaces.values()]) {
     const node = type.node;
     if (node === undefined || !ctx.isProject(type)) continue;
+    // An authentication scheme describes credentials, which a client takes through `auth_for`, so it has no class.
+    if (type.kind === "Model" && isAuthScheme(ctx.program, type)) continue;
     if (declareIfExtern(ctx, type, node)) continue;
     const module = ctx.moduleOf(type);
     if (module === undefined) continue;
@@ -195,8 +203,8 @@ export function collectProgram(program: Program, options: PythonEmitterOptions, 
   const ctx = new CollectContext(program, options, sink);
   const conversions: Conversion[] = [];
   checkPythonNameTargets(ctx);
-  for (const model of httpRuntimeDeclarations(program)) {
-    if (model.node !== undefined) declareIfExtern(ctx, model, model.node);
+  for (const declaration of httpRuntimeDeclarations(program)) {
+    if (declaration.node !== undefined) declareIfExtern(ctx, declaration, declaration.node);
   }
   declareNamespace(
     ctx,

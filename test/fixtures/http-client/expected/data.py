@@ -7,6 +7,7 @@ import typing
 
 import httpx
 import typespec_python.http
+import typespec_python.verbs
 
 __all__ = [
     "Address",
@@ -85,7 +86,7 @@ class Position:
     status: PositionStatus
 
 
-@dataclasses.dataclass(kw_only=True, eq=False, repr=False)
+@dataclasses.dataclass(init=False, kw_only=True, eq=False, repr=False)
 class AsyncDataClient(typespec_python.http.AsyncServiceClient):
     """An async client of the Data API."""
 
@@ -122,15 +123,14 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
 
         ``GET /v2/positions``
 
-        Args:
-            user: The wallet whose positions to list.
-            condition: At most 20 conditions.
-            cursor: The `pagination.next_cursor` of the previous page.
+        :param user: The wallet whose positions to list.
+        :param condition: At most 20 conditions.
+        :param cursor: The `pagination.next_cursor` of the previous page.
 
         limit: TypeSpec int32: the range is not enforced.
         """
         return await self.call(
-            "GET",
+            typespec_python.verbs.Verbs.GET,
             self.data_url + "/v2/positions",
             Page[Position],
             self.get_positions,
@@ -145,7 +145,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
         ``GET /v2/value``
         """
         return await self.call(
-            "GET",
+            typespec_python.verbs.Verbs.GET,
             self.data_url + "/v2/value",
             Envelope[PortfolioValue],
             self.get_value,
@@ -157,7 +157,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
     ) -> Envelope[Position]:
         """``GET /v2/positions/{id}``"""
         return await self.call(
-            "GET",
+            typespec_python.verbs.Verbs.GET,
             self.data_url + "/v2/positions/{id}",
             Envelope[Position],
             self.get_position,
@@ -173,7 +173,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
         ``POST /v2/positions``
         """
         return await self.call(
-            "POST",
+            typespec_python.verbs.Verbs.POST,
             self.data_url + "/v2/positions",
             Position,
             self.create_position,
@@ -188,7 +188,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
     async def delete_position(self, id: str) -> None:
         """``DELETE /v2/positions/{id}``"""
         await self.call(
-            "DELETE",
+            typespec_python.verbs.Verbs.DELETE,
             self.data_url + "/v2/positions/{id}",
             type(None),
             self.delete_position,
@@ -198,7 +198,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
     async def get_status(self) -> PositionStatus:
         """``GET /v2/status``"""
         return await self.call(
-            "GET",
+            typespec_python.verbs.Verbs.GET,
             self.data_url + "/v2/status",
             PositionStatus,
             self.get_status,
@@ -209,8 +209,8 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
         """``GET /v2/summary``"""
         return typing.cast(
             PortfolioValue | Address,
-            await self.call_any(
-                "GET",
+            await self.call(
+                typespec_python.verbs.Verbs.GET,
                 self.data_url + "/v2/summary",
                 PortfolioValue | Address,
                 self.get_summary,

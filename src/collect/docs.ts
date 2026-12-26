@@ -98,10 +98,13 @@ export function docOf(ctx: CollectContext, type: Type, node: SyntaxTarget | unde
   return paragraphs([summaryOf(ctx, type, node), bodyOf(ctx, type, node), ...examplesOf(ctx, type, node)]);
 }
 
-/** A `Returns:` or `Errors:` section: its heading, then the text indented under it. */
-function sectionOf(heading: string, text: string | undefined): string[] | undefined {
-  if (text === undefined) return undefined;
-  return [`${heading}:`, ...text.split("\n").map((line) => (line === "" ? "" : `    ${line}`))];
+/**
+ * A Sphinx field, such as `:returns: text`: the field, then the text, whose lines after the first are indented under
+ * it. A blank line ends a field list, so a blank line of the text is left out.
+ */
+function fieldOf(field: string, text: readonly string[]): string[] {
+  const [first = "", ...rest] = text;
+  return [`:${field}: ${first}`.trimEnd(), ...rest.filter((line) => line !== "").map((line) => `    ${line}`)];
 }
 
 /**
@@ -125,33 +128,41 @@ export interface ArgDoc {
   doc: string[];
 }
 
-/**
- * An `Args:` section: one entry per documented parameter, `name: text`. The lines after an entry's first are indented
- * under it.
- */
-function argsSectionOf(args: readonly ArgDoc[]): string[] | undefined {
-  if (args.length === 0) return undefined;
-  return [
-    "Args:",
-    ...args.flatMap(({ name, doc }) => [
-      `    ${name}: ${doc[0]}`,
-      ...doc.slice(1).map((line) => (line === "" ? "" : `        ${line}`)),
-    ]),
-  ];
-}
-
 /** What an HTTP client method adds to its operation's docstring. */
 export interface ClientDocExtras {
   /** The route line, such as ``` ``GET /v2/positions`` ```, a paragraph after the operation's own text. */
   route: string;
   /** The documented parameters, written as an `Args:` section before `Returns:`. */
   args: readonly ArgDoc[];
+  /** The Python name of the operation's `@error` model, which a Sphinx `:raises:` field names. */
+  raises?: string;
 }
 
 /**
- * The docstring text of an operation: its summary, its doc, then a `Returns:` section for `@returnsDoc` and an
- * `Errors:` section for `@errorsDoc`. An operation takes no examples, so there are none here. A client method adds its
- * route after the doc, and an `Args:` section before `Returns:`.
+ * The sections of an operation's docstring, for `@returnsDoc`, `@errorsDoc` and a client method's parameters: one field
+ * list of `:param name:`, `:returns:` and `:raises:` fields.
+ */
+function sectionsOf(
+  ctx: CollectContext,
+  op: Operation,
+  node: SyntaxTarget | undefined,
+  client: ClientDocExtras | undefined,
+): string[] | undefined {
+  const returns = decoratorDocOf(ctx, op, node, "returnsDoc");
+  const errors = decoratorDocOf(ctx, op, node, "errorsDoc");
+  const raises = client?.raises === undefined ? "raises" : `raises ${client.raises}`;
+  const fields = [
+    ...(client?.args ?? []).flatMap(({ name, doc }) => fieldOf(`param ${name}`, doc)),
+    ...(returns === undefined ? [] : fieldOf("returns", returns.split("\n"))),
+    ...(errors === undefined ? [] : fieldOf(raises, errors.split("\n"))),
+  ];
+  return fields.length === 0 ? undefined : fields;
+}
+
+/**
+ * The docstring text of an operation: its summary, its doc, then its sections, from `sectionsOf`. An operation takes
+ * no examples, so there are none here. A client method adds its route after the doc, and its parameters to the
+ * sections.
  */
 export function operationDocOf(
   ctx: CollectContext,
@@ -160,11 +171,7 @@ export function operationDocOf(
   client?: ClientDocExtras,
 ): string[] | undefined {
   const head = paragraphs([summaryOf(ctx, op, node), bodyOf(ctx, op, node), client && [client.route]]);
-  const sections = paragraphs([
-    client && argsSectionOf(client.args),
-    sectionOf("Returns", decoratorDocOf(ctx, op, node, "returnsDoc")),
-    sectionOf("Errors", decoratorDocOf(ctx, op, node, "errorsDoc")),
-  ]);
+  const sections = sectionsOf(ctx, op, node, client);
   if (sections === undefined) return head;
   if (head === undefined) {
     // `ruff format` takes the indentation of the lines after a docstring's first line as the margin. A docstring

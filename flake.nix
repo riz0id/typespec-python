@@ -15,8 +15,34 @@
         "aarch64-darwin"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+
+      # The runtime of generated HTTP clients, `python/`, as a package of the given Python package set. It needs
+      # Python 3.13 or later. Its unit tests run as the package's check.
+      runtimeFor =
+        pythonPackages:
+        pythonPackages.buildPythonPackage {
+          pname = "typespec-python-runtime";
+          version = "0.1.0";
+          pyproject = true;
+          src = ./python;
+          build-system = [ pythonPackages.setuptools ];
+          dependencies = [ pythonPackages.httpx ];
+          nativeCheckInputs = [ pythonPackages.unittestCheckHook ];
+          unittestFlags = [
+            "-s"
+            "tests"
+          ];
+          pythonImportsCheck = [ "typespec_python.http" ];
+        };
     in
     {
+      # `typespec-python.lib.runtimeFor pkgs.python315Packages` builds the runtime for another Python.
+      lib = { inherit runtimeFor; };
+
+      packages = forAllSystems (pkgs: {
+        typespec-python-runtime = runtimeFor pkgs.python313Packages;
+      });
+
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = [

@@ -58,13 +58,22 @@ The generated code uses only the standard library, and needs Python 3.12 or late
 
 ### HTTP clients
 
-In a program that imports `@typespec/http`, each interface of a `@service` namespace becomes an async [httpx](https://www.python-httpx.org) client. Each operation becomes one method of the client. The class is a dataclass subclass of `typespec_python.http.AsyncServiceClient`, which this package ships in `python/` as the `typespec-python-runtime` distribution. The runtime needs Python 3.13 and httpx:
+In a program that imports `@typespec/http`, each interface of a `@service` namespace becomes an async [httpx](https://www.python-httpx.org) client. Each operation becomes one method of the client. The class is a dataclass subclass of `typespec_python.http.AsyncServiceClient`, itself a subclass of `httpx.AsyncClient`, which this package ships in `python/` as the `typespec-python-runtime` distribution. The runtime needs Python 3.13 and httpx:
 
 ```sh
 pip install ./python
 ```
 
-The client's name is its interface's Python name, so name it with `@python_name`, as in `@python_name("AsyncDataClient") interface DataApi`. Its URL field (`data_url` for `AsyncDataClient`) defaults to the service's `@server` URL. See [design/http-client.md](design/http-client.md).
+The flake also builds it: `nix build .#typespec-python-runtime` for Python 3.13, or `typespec-python.lib.runtimeFor pkgs.python315Packages` from another flake for another Python.
+
+The client's name is its interface's Python name, so name it with `@python_name`, as in `@python_name("AsyncDataClient") interface DataApi`. Its URL field (`data_url` for `AsyncDataClient`) defaults to the service's `@server` URL. httpx's options are keyword arguments of the client's constructor, as in `AsyncDataClient(timeout=10)`.
+
+- **Authentication:** an operation's `@useAuth` scheme is passed to the runtime by name, and a subclass's `auth_for` supplies its `httpx.Auth`. Only that operation's requests carry the credentials.
+- **Wire names:** `@encodedName("application/json", ...)` and `@header` on a model property are kept in the field's metadata, so a camelCase JSON name or a response header round-trips.
+
+See [design/http-client.md](design/http-client.md).
+
+A spec that imports `@typespec/http` must be able to resolve it, like `typespec-python` itself, from a `node_modules` next to or above it. A project that links this package into its `node_modules` links `node_modules/@typespec` from this package too.
 
 ### Options
 
@@ -107,6 +116,8 @@ options:
 
 The option does not change the `kw_only=True` of every class, or the `eq=False` of an `@error` model, and an `@error` model is never frozen. See [design/python-dataclass-decorator.md](design/python-dataclass-decorator.md).
 
+A method's docstring writes its sections as Sphinx fields: `:param name:`, `:returns:` and `:raises:`, for projects that build their docs with Sphinx's autodoc.
+
 ### Decorators
 
 `@python_name("name")` sets the Python name of a model, enum, union, interface, union variant, enum member, model property or interface operation. The name is used exactly, and must be a valid identifier that is not a hard keyword.
@@ -120,6 +131,8 @@ The option does not change the `kw_only=True` of every class, or the `eq=False` 
 `@error` makes a model's class a subclass of `builtins.Exception`, so it can be raised. `@python_error(Python.InheritOrder.After)` puts `builtins.Exception` after the model base in the class's bases; the default, `Before`, puts it first. See [design/error-decorator.md](design/error-decorator.md).
 
 `@python_str("{key}: {value}")` sets the `__str__` of a model's class from a format string. Each placeholder names a property, as it is named in TypeSpec, and `{name!r}` and `{name:spec}` convert and format it. Only the generated class is affected, so a `@secret` property cannot be named. See [design/python-str-decorator.md](design/python-str-decorator.md).
+
+In a program that imports `@typespec/http`, `@encodedName("application/json", ...)` and `@header` on a model property set the field's wire name, which the HTTP runtime reads. Without `@typespec/http` they are skipped with a warning.
 
 Every other decorator is skipped with an `unsupported-decorator` warning. See [design/INDEX.md](design/INDEX.md) for how each TypeSpec feature maps.
 
@@ -160,10 +173,10 @@ The root's exports follow semver from 1.0. Module paths, and the collector and a
 
 ### Errors
 
-- `invalid-python-name`: A name is not a valid Python identifier, is a hard keyword, would shadow a standard-library module the output imports, or is an HTTP client method that would replace its URL field or a member of `AsyncServiceClient` (`call`, `call_any`, `aclose`, `service_for`, `decode_error`, `decode_error_as`, `http_client`, `timeout`). Rename it with `@python_name`.
+- `invalid-python-name`: A name is not a valid Python identifier, is a hard keyword, would shadow a standard-library module the output imports, or is an HTTP client method that would replace its URL field, a member of `AsyncServiceClient` (`call`, `auth_for`, `service_for`, `decode_error`, `decode_error_as`) or a public member of `httpx.AsyncClient` (such as `get`, `delete`, `send`, `aclose` or `timeout`). Rename it with `@python_name`.
 - `invalid-enum-value`: An enum member's value does not suit its `@python_enum` base: a `StrEnum` member needs a string value, an `IntEnum` member needs an integer value if it has one, and a `Flag` or `IntFlag` member needs a non-negative integer value if it has one. A member with no value becomes `enum.auto()` for `IntEnum`, `Flag` and `IntFlag`.
 - `name-clash`: Two generated names are the same in one module, or two properties of a model with different origins share a name. Rename one with `@python_name`.
-- `unsupported-feature`: A feature has no mapping: for an HTTP client, a `@cookie` parameter, a multipart or file body, or a `@server` URL with parameters; a default value with no Python form (see [design/default-values.md](design/default-values.md)), such as a scalar constructor, an object of an `@extern_python` model, or an object that constructs its own model; a model with an indexer such as a `Record<T>` copied or extended, a property whose default is a template parameter, a union with `extends`, an unnamed union variant.
+- `unsupported-feature`: A feature has no mapping: for an HTTP client, a `@cookie` parameter, a multipart or file body, a `@server` URL with parameters, or an operation whose `@useAuth` has alternatives, an optional scheme or schemes used together; a default value with no Python form (see [design/default-values.md](design/default-values.md)), such as a scalar constructor, an object of an `@extern_python` model, or an object that constructs its own model; a model with an indexer such as a `Record<T>` copied or extended, a property whose default is a template parameter, a union with `extends`, an unnamed union variant.
 - `unsupported-type`: A type has no mapping: a union expression or a tuple with an object-literal member, a fractional number literal, a template argument that is an object, array or scalar constructor value, a reference to a templated scalar.
 - `unsupported-constraint`: A template parameter's `extends` constraint has no Python bound: an object type or a value of one, `numeric`, or a constraint that names another parameter.
 - `module-cycle`: Two generated modules import each other.

@@ -101,6 +101,17 @@ export interface PyField {
    * not declare it again. A field of a base class the emitter does not write is not listed at all.
    */
   inherited?: boolean;
+  /**
+   * The JSON name of the field, when it differs from its Python name: set by `@encodedName("application/json", ...)`,
+   * or the TypeSpec name of a property renamed with `@python_name`. Written as `metadata={"json": ...}`, which the HTTP
+   * runtime reads. Only set in a program that imports `@typespec/http`.
+   */
+  jsonName?: string;
+  /**
+   * The response header the field is read from, set by `@typespec/http`'s `@header` on a model property. Written as
+   * `metadata={"header": ...}`, which the HTTP runtime reads.
+   */
+  header?: string;
 }
 
 /**
@@ -228,9 +239,11 @@ export interface PyClientMethod extends PyMethod {
   wire?: { name: string; location: PyWireLocation; wireName: string }[];
   /**
    * Whether the return type is a class, which `call` takes as `type[T]`. Any other type (a union, a `Literal`, a
-   * `type` alias, a new type) goes through `call_any`, and the result is cast to the return type.
+   * `type` alias, a new type) is passed as itself, and the result is cast to the return type.
    */
   classReturn: boolean;
+  /** The id of the operation's `@useAuth` scheme, such as `"BearerAuth"`. Written as `auth="..."`. */
+  auth?: string;
 }
 
 /**
@@ -242,6 +255,8 @@ export interface PyClient {
   name: string;
   /** `typespec_python.http.AsyncServiceClient`, through the `Python.Http` declaration of the library. */
   base: PyType;
+  /** `typespec_python.verbs.Verbs`, through the `Python.Http` declaration of the library. A verb is one of its members. */
+  verbs: PyType;
   /** The name of the URL field, such as `data_url`. */
   urlField: string;
   /** The URL of the service's `@server`. */

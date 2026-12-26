@@ -70,6 +70,7 @@ function typesOfDecl(decl: PyDecl): PyType[] {
       // `decode_error` takes an `httpx.Response`, so a client with an error model names `httpx`.
       return [
         decl.base,
+        ...(decl.methods.length === 0 ? [] : [decl.verbs]),
         ...(decl.errorType === undefined
           ? []
           : [decl.errorType, { kind: "con" as const, module: "httpx", name: "Response", args: [] }]),

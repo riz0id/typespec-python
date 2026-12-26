@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { urlFieldName } from "../src/collect/http.js";
 import { diagnosticCodes, emitPython } from "./tester.js";
 
 /** Codes reported for `files`, without the library prefix, sorted. */
@@ -895,11 +896,62 @@ describe("HTTP clients", () => {
       expected: ["invalid-python-name"],
     },
     {
+      name: "an operation named after the send hook",
+      code: `${http} ${service} namespace Pets; interface Api { @get send(): string; }`,
+      expected: ["invalid-python-name"],
+    },
+    {
+      name: "an operation named after a method of httpx.AsyncClient",
+      code: `${http} ${service} namespace Pets; interface Api { @get get(): string; }`,
+      expected: ["invalid-python-name"],
+    },
+    {
+      name: "an operation named after an httpx.AsyncClient property",
+      code: `${http} ${service} namespace Pets; interface Api { @get base_url(): string; }`,
+      expected: ["invalid-python-name"],
+    },
+    {
+      name: "an operation named after the auth_for hook",
+      code: `${http} ${service} namespace Pets; interface Api { @get auth_for(): string; }`,
+      expected: ["invalid-python-name"],
+    },
+    {
+      name: "an operation with two @useAuth alternatives is not supported",
+      code: `${http} ${service} namespace Pets; interface Api { @get @useAuth(BasicAuth | BearerAuth) list(): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "an operation whose @useAuth is optional is not supported",
+      code: `${http} ${service} namespace Pets; interface Api { @get @useAuth(BearerAuth | NoAuth) list(): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "an operation with two @useAuth schemes used together is not supported",
+      code: `${http} ${service} namespace Pets; interface Api { @get @useAuth([BasicAuth, BearerAuth]) list(): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "@encodedName outside an HTTP program has no meaning",
+      code: 'namespace Pets; model Pet { @encodedName("application/json", "petName") name: string; }',
+      expected: ["unsupported-decorator"],
+    },
+    {
+      name: "an authentication scheme model has no class",
+      code: `${http} ${service} namespace Pets; model KeyAuth is ApiKeyAuth<ApiKeyLocation.header, "x-key">; @useAuth(KeyAuth) interface Api { @get list(): string; }`,
+      expected: [],
+    },
+    {
       name: "an interface of a service that does not import @typespec/http stays a protocol",
       code: "@service namespace Pets; interface Api { list(): string; }",
       expected: [],
     },
   ];
+  it("names a client's URL field from its class name, and never httpx's base_url", () => {
+    assert.equal(urlFieldName("AsyncDataClient"), "data_url");
+    assert.equal(urlFieldName("DataApi"), "data_url");
+    assert.equal(urlFieldName("Api"), "service_url");
+    assert.equal(urlFieldName("AsyncClient"), "service_url");
+  });
   for (const c of httpCases) {
     it(c.name, async () => {
       assert.deepEqual(await codesFor({ "main.tsp": c.code }), c.expected);

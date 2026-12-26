@@ -1,6 +1,7 @@
 import {
   isErrorModel,
   listServices,
+  type Enum,
   type Interface,
   type Model,
   type ModelProperty,
@@ -8,7 +9,15 @@ import {
   type Program,
   type Type,
 } from "@typespec/compiler";
-import { getHttpService, getServers, type HttpOperation, type HttpService } from "@typespec/http";
+import {
+  getAuthenticationForOperation,
+  getHttpService,
+  getServers,
+  type HttpOperation,
+  type HttpService,
+} from "@typespec/http";
+import { getPythonName } from "../decorators.js";
+import inheritedNames from "./inherited-names.json" with { type: "json" };
 import type { PyClient, PyClientMethod, PyDecl, PyType, PyWireLocation } from "../ir.js";
 import { docWithNotes } from "./ast.js";
 import { checkMember } from "./checks.js";
@@ -17,6 +26,7 @@ import { docOf, operationDocOf, type ArgDoc } from "./docs.js";
 import { convertParams, OPERATION_DECORATORS } from "./interface.js";
 import { valueLevelName } from "./naming.js";
 import { declaredType, toPyType, unionOf } from "./type-expr.js";
+import { importsHttp, namespaceAt } from "./wire.js";
 
 /** The HTTP operations of an interface, and the service they belong to. */
 export interface HttpInterface {
@@ -26,11 +36,6 @@ export interface HttpInterface {
 
 /** The HTTP interfaces of each program, found once. */
 const httpInterfaces = new WeakMap<Program, Map<Interface, HttpInterface>>();
-
-/** Whether the program imports `@typespec/http`, whose decorators live in `TypeSpec.Http`. */
-function importsHttp(program: Program): boolean {
-  return program.getGlobalNamespaceType().namespaces.get("TypeSpec")?.namespaces.get("Http") !== undefined;
-}
 
 /**
  * The interfaces of every `@service` namespace, with their HTTP operations. A program that does not import
@@ -66,23 +71,53 @@ export function httpOperationsOf(ctx: CollectContext, iface: Interface): HttpInt
  * project declarations, so they are declared on their own, before any client refers to them. A program without a client
  * does not import the runtime, so its modules are not checked against the runtime's.
  */
-export function httpRuntimeDeclarations(program: Program): Model[] {
+export function httpRuntimeDeclarations(program: Program): (Model | Enum)[] {
   if (interfacesOf(program).size === 0) return [];
-  const ns = program.getGlobalNamespaceType().namespaces.get("Python")?.namespaces.get("Http");
-  return ns === undefined ? [] : [...ns.models.values()];
+  const ns = namespaceAt(program, "Python", "Http");
+  return ns === undefined ? [] : [...ns.models.values(), ...ns.enums.values()];
 }
 
-/** The model of `Python.Http.AsyncServiceClient`, the base of every client. */
-function runtimeBase(program: Program): Model | undefined {
-  return httpRuntimeDeclarations(program).find((m) => m.name === "AsyncServiceClient");
+/**
+ * The authentication models of `@typespec/http`, which a project model copies with `is` to declare a scheme. These are
+ * the members of its `HttpAuth` union, in `@typespec/http`'s `dist/src/types.d.ts` (1.x). The library has no runtime
+ * list of them, so a model added to that union must be added here.
+ */
+const AUTH_MODELS: ReadonlySet<string> = new Set([
+  "BasicAuth",
+  "BearerAuth",
+  "ApiKeyAuth",
+  "OAuth2Auth",
+  "OpenIdConnectAuth",
+  "NoAuth",
+]);
+
+/**
+ * Whether a model declares an authentication scheme, such as `model SignatureAuth is ApiKeyAuth<...>`: it is, or is
+ * copied with `is` from, a `@typespec/http` authentication model. A scheme describes credentials, which a client takes
+ * through `auth_for`, not data, so it has no class.
+ */
+export function isAuthScheme(program: Program, model: Model): boolean {
+  const http = namespaceAt(program, "TypeSpec", "Http");
+  if (http === undefined) return false;
+  for (let current: Model | undefined = model; current !== undefined; current = current.sourceModel) {
+    if (current.namespace === http && AUTH_MODELS.has(current.name)) return true;
+  }
+  return false;
 }
 
-/** The `@typespec/http` decorators an HTTP client reads on its interface. */
-export const HTTP_INTERFACE_DECORATORS: readonly string[] = ["route"];
+/** The model of a `Python.Http` declaration, such as `AsyncServiceClient`, the base of every client. */
+function runtimeDeclaration(program: Program, name: string): Model | Enum | undefined {
+  const ns = namespaceAt(program, "Python", "Http");
+  return ns?.models.get(name) ?? ns?.enums.get(name);
+}
 
-/** The `@typespec/http` decorators an HTTP client reads on an operation: its route and its verb. */
+/** The `@typespec/http` decorators an HTTP client reads on its interface: its route prefix and its auth. */
+export const HTTP_INTERFACE_DECORATORS: readonly string[] = ["route", "useAuth"];
+
+/** The `@typespec/http` decorators an HTTP client reads on an operation: its route, its verb and its auth. */
 const HTTP_OPERATION_DECORATORS: readonly string[] = [
   ...OPERATION_DECORATORS,
+  "useAuth",
   "route",
   "sharedRoute",
   "get",
@@ -96,17 +131,25 @@ const HTTP_OPERATION_DECORATORS: readonly string[] = [
 /** The `@typespec/http` decorators an HTTP client reads on a parameter: where it goes in the request. */
 const HTTP_PARAMETER_DECORATORS: readonly string[] = ["query", "path", "header", "cookie", "body", "bodyRoot"];
 
-/** The names a client inherits from `AsyncServiceClient`, which a method must not replace. */
-const INHERITED_NAMES = [
-  "http_client",
-  "timeout",
-  "service_for",
-  "decode_error",
-  "decode_error_as",
-  "call",
-  "call_any",
-  "aclose",
-];
+/**
+ * The id of the one `@useAuth` scheme of an operation, `null` when it needs none, or `undefined` after its auth was
+ * reported. The operation's own `@useAuth` comes first, then its interface's, then its namespace's. Only one scheme is
+ * supported: alternatives such as `BearerAuth | NoAuth`, and schemes used together, are `unsupported-feature`.
+ */
+function authOf(ctx: CollectContext, op: Operation): string | null | undefined {
+  const auth = getAuthenticationForOperation(ctx.program, op);
+  if (auth === undefined) return null;
+  const options = auth.options.filter((option) => option.schemes.some((scheme) => scheme.type !== "noAuth"));
+  if (options.length === 0) return null;
+  const [scheme, ...rest] = options[0].schemes;
+  if (options.length > 1 || options.length < auth.options.length || rest.length > 0 || scheme === undefined) {
+    ctx.report("unsupported-feature", op, {
+      feature: "An operation with more than one @useAuth scheme, or with an optional one",
+    });
+    return undefined;
+  }
+  return scheme.id;
+}
 
 /** `MarketData` becomes `market_data`. */
 function snakeCase(name: string): string {
@@ -118,11 +161,12 @@ function snakeCase(name: string): string {
 
 /**
  * The name of a client's URL field: its class name without an `Async` prefix and a `Client`, `Api` or `Service`
- * suffix, in snake case, then `_url`. `AsyncDataClient` and `DataApi` both give `data_url`.
+ * suffix, in snake case, then `_url`. `AsyncDataClient` and `DataApi` both give `data_url`. A name with no stem left
+ * gives `service_url`, since `base_url` is a property of `httpx.AsyncClient`.
  */
 export function urlFieldName(className: string): string {
   const stem = className.replace(/^Async(?=[A-Z])/, "").replace(/(Client|Api|API|Service)$/, "");
-  return `${stem === "" ? "base" : snakeCase(stem)}_url`;
+  return `${stem === "" ? "service" : snakeCase(stem)}_url`;
 }
 
 /** One parameter's place in the request, as `typespec_python.http.Location` names it, and its wire name. */
@@ -198,6 +242,14 @@ function responsesOf(ctx: CollectContext, http: HttpOperation): { returns?: PyTy
   return { returns: success.length === 0 ? { kind: "none" } : unionOf(success), errors };
 }
 
+/** The Python name of an operation's one `@error` model, for its docstring, or `undefined` unless it has exactly one. */
+function errorName(ctx: CollectContext, errors: readonly Type[]): string | undefined {
+  const distinct = [...new Set(errors)];
+  const [error] = distinct;
+  if (distinct.length !== 1 || error.kind !== "Model") return undefined;
+  return getPythonName(ctx.program, error) ?? error.name;
+}
+
 /** The operation whose doc a method takes: the first of it and the operations it is copied from that has one. */
 function docSource(ctx: CollectContext, op: Operation): Operation {
   for (let current: Operation | undefined = op; current !== undefined; current = current.sourceOperation) {
@@ -248,22 +300,28 @@ function convertClientMethod(
   const { returns, errors: opErrors } = responsesOf(ctx, http);
   errors.push(...opErrors);
   notes.push(...[...new Set(ctx.pendingNotes)].map((note) => `returns: ${note}`));
-  if (!placed || returns === undefined) return undefined;
+  const auth = authOf(ctx, op);
+  if (!placed || returns === undefined || auth === undefined) return undefined;
 
+  const verb = http.verb.toUpperCase();
   const path = http.path;
   const overrides = wire.filter((w) => !isDefaultPlacement(w.name, path, w));
   const source = docSource(ctx, op);
-  const route = `\`\`${http.verb.toUpperCase()} ${path}\`\``;
+  const route = `\`\`${verb} ${path}\`\``;
   return {
     name,
     params,
     returns,
-    verb: http.verb.toUpperCase(),
+    verb,
     path,
     wire: overrides.length === 0 ? undefined : overrides,
     // Decided once every declaration is converted, by `finishClients`.
     classReturn: false,
-    doc: docWithNotes(operationDocOf(ctx, source, source.node, { route, args }), notes),
+    ...(auth === null ? {} : { auth }),
+    doc: docWithNotes(
+      operationDocOf(ctx, source, source.node, { route, args, raises: errorName(ctx, opErrors) }),
+      notes,
+    ),
   };
 }
 
@@ -278,9 +336,11 @@ export function convertClient(
   iface: Interface,
   http: HttpInterface,
 ): PyDecl[] | undefined {
-  const baseModel = runtimeBase(ctx.program);
+  const baseModel = runtimeDeclaration(ctx.program, "AsyncServiceClient");
   const base = baseModel === undefined ? undefined : declaredType(ctx, baseModel);
-  if (base === undefined) return undefined;
+  const verbsModel = runtimeDeclaration(ctx.program, "Verbs");
+  const verbs = verbsModel === undefined ? undefined : declaredType(ctx, verbsModel);
+  if (base === undefined || verbs === undefined) return undefined;
 
   let failed = false;
   const servers = getServers(ctx.program, http.service.namespace);
@@ -294,7 +354,8 @@ export function convertClient(
   }
 
   const urlField = urlFieldName(entry.name);
-  const reserved = new Set([...INHERITED_NAMES, urlField]);
+  // The names a method must not replace, from `inherited-names.json`, which the runtime's test checks.
+  const reserved = new Set([...inheritedNames, urlField]);
   const methods: PyClientMethod[] = [];
   const seen = new Set<string>();
   const errors: Type[] = [];
@@ -327,6 +388,7 @@ export function convertClient(
     kind: "client",
     name: entry.name,
     base,
+    verbs,
     urlField,
     url: server.url.replace(/\/+$/, ""),
     urlDoc: server.description === undefined ? undefined : server.description.split("\n"),

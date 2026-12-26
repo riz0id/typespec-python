@@ -70,16 +70,12 @@ class Store(typing.Protocol):
     def get(self, id: str) -> Pet:
         """Gets a pet by id.
 
-        Returns:
-            The pet with the id.
+        :returns: The pet with the id.
             It has a name.
-
-        Errors:
-            Not found, or the id is malformed.
+        :raises: Not found, or the id is malformed.
         """
 
     def remove(self, id: str) -> None:
         """
-        Returns:
-            Nothing.
+        :returns: Nothing.
         """
