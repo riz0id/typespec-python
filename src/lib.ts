@@ -123,6 +123,18 @@ export const $lib = createTypeSpecLibrary({
         default: paramMessage`Generated modules form an import cycle: ${"cycle"}.`,
       },
     },
+    "http-no-server": {
+      severity: "error",
+      messages: {
+        default: paramMessage`Service "${"service"}" has no @server, so client ${"name"} has no URL. Add @server to the service namespace.`,
+      },
+    },
+    "http-error-models": {
+      severity: "error",
+      messages: {
+        default: paramMessage`Client ${"name"} has more than one @error response model (${"models"}), but a client decodes every error response as one model. Use one @error model for the client's operations.`,
+      },
+    },
   },
   emitter: {
     // The schema is a JSON Schema literal, which the compiler's option types do not describe, so it is cast.

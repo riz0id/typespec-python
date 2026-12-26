@@ -854,3 +854,62 @@ describe("the error-inherit-order option", () => {
     assert.ok(diagnostics.length > 0, "expected a diagnostic for an unknown option value");
   });
 });
+
+describe("HTTP clients", () => {
+  const http = 'import "@typespec/http"; using Http;';
+  const service = '@service @server("https://api.example.com")';
+  const httpCases: Array<{ name: string; code: string; expected: string[] }> = [
+    {
+      name: "a service with no @server has no URL for its client",
+      code: `${http} @service namespace Pets; interface Api { @get list(): string; }`,
+      expected: ["http-no-server"],
+    },
+    {
+      name: "a @server URL with parameters is not supported",
+      code: `${http} @service @server("https://{region}.example.com", "", { region: string }) namespace Pets; interface Api { @get list(): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "a client with two @error models cannot decode its errors as one",
+      code: `${http} ${service} namespace Pets; @error model A { a: string; } @error model B { b: string; } interface Api { @route("/a") @get a(): string | A; @route("/b") @get b(): string | B; }`,
+      expected: ["http-error-models"],
+    },
+    {
+      name: "a @cookie parameter is not supported",
+      code: `${http} ${service} namespace Pets; interface Api { @get list(@cookie session: string): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "a multipart body is not supported",
+      code: `${http} ${service} namespace Pets; interface Api { @post upload(@header contentType: "multipart/form-data", @multipartBody body: { name: HttpPart<string> }): void; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "an operation named after a method of the base class",
+      code: `${http} ${service} namespace Pets; interface Api { @get call(): string; }`,
+      expected: ["invalid-python-name"],
+    },
+    {
+      name: "an operation named after the client's URL field",
+      code: `${http} ${service} namespace Pets; interface PetsClient { @get pets_url(): string; }`,
+      expected: ["invalid-python-name"],
+    },
+    {
+      name: "an interface of a service that does not import @typespec/http stays a protocol",
+      code: "@service namespace Pets; interface Api { list(): string; }",
+      expected: [],
+    },
+  ];
+  for (const c of httpCases) {
+    it(c.name, async () => {
+      assert.deepEqual(await codesFor({ "main.tsp": c.code }), c.expected);
+    });
+  }
+
+  it("an interface outside an HTTP service is a protocol", async () => {
+    const [result] = await emitPython().compileAndDiagnose({
+      "main.tsp": "@service namespace Pets; interface Api { list(): string; }",
+    });
+    assert.match(result.outputs["pets.py"], /class Api\(typing\.Protocol\):/);
+  });
+});

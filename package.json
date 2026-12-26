@@ -23,18 +23,22 @@
   },
   "files": [
     "dist/src",
-    "lib"
+    "lib",
+    "python/typespec_python",
+    "python/pyproject.toml"
   ],
   "engines": {
     "node": ">=22.0.0"
   },
   "peerDependencies": {
-    "@typespec/compiler": "^1.19.0"
+    "@typespec/compiler": "^1.19.0",
+    "@typespec/http": "^1.19.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@types/node": "^22.20.8",
     "@typespec/compiler": "^1.19.0",
+    "@typespec/http": "^1.19.0",
     "eslint": "^9.39.5",
     "prettier": "^3.10.3",
     "typescript": "^5.9.3",

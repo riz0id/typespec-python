@@ -119,17 +119,49 @@ function decoratorDocOf(
   return stringDecoratorArg(node, name);
 }
 
+/** The documentation of a parameter, for the `Args:` section of a method. */
+export interface ArgDoc {
+  name: string;
+  doc: string[];
+}
+
+/**
+ * An `Args:` section: one entry per documented parameter, `name: text`. The lines after an entry's first are indented
+ * under it.
+ */
+function argsSectionOf(args: readonly ArgDoc[]): string[] | undefined {
+  if (args.length === 0) return undefined;
+  return [
+    "Args:",
+    ...args.flatMap(({ name, doc }) => [
+      `    ${name}: ${doc[0]}`,
+      ...doc.slice(1).map((line) => (line === "" ? "" : `        ${line}`)),
+    ]),
+  ];
+}
+
+/** What an HTTP client method adds to its operation's docstring. */
+export interface ClientDocExtras {
+  /** The route line, such as ``` ``GET /v2/positions`` ```, a paragraph after the operation's own text. */
+  route: string;
+  /** The documented parameters, written as an `Args:` section before `Returns:`. */
+  args: readonly ArgDoc[];
+}
+
 /**
  * The docstring text of an operation: its summary, its doc, then a `Returns:` section for `@returnsDoc` and an
- * `Errors:` section for `@errorsDoc`. An operation takes no examples, so there are none here.
+ * `Errors:` section for `@errorsDoc`. An operation takes no examples, so there are none here. A client method adds its
+ * route after the doc, and an `Args:` section before `Returns:`.
  */
 export function operationDocOf(
   ctx: CollectContext,
   op: Operation,
   node: SyntaxTarget | undefined,
+  client?: ClientDocExtras,
 ): string[] | undefined {
-  const head = paragraphs([summaryOf(ctx, op, node), bodyOf(ctx, op, node)]);
+  const head = paragraphs([summaryOf(ctx, op, node), bodyOf(ctx, op, node), client && [client.route]]);
   const sections = paragraphs([
+    client && argsSectionOf(client.args),
     sectionOf("Returns", decoratorDocOf(ctx, op, node, "returnsDoc")),
     sectionOf("Errors", decoratorDocOf(ctx, op, node, "errorsDoc")),
   ]);

@@ -1,0 +1,13 @@
+[project]
+name = "typespec-python-runtime"
+version = "0.1.0"
+description = "Runtime for the Python code that typespec-python generates, such as its httpx clients"
+requires-python = ">=3.13"
+dependencies = ["httpx>=0.28"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.package-data]
+typespec_python = ["py.typed"]

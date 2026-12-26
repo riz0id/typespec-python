@@ -14,7 +14,7 @@ interface Imports {
 /**
  * The imports of a module. Standard-library modules are those its annotations name, plus the ones its
  * declarations use directly (`dataclasses` for a dataclass, `builtins` for a dataclass that checks a bound or
- * is an `@error`, `enum` for an enum, `typing` for a protocol or a new type). Generated modules are the others its annotations name: a
+ * is an `@error`, `enum` for an enum, `typing` for a protocol, a new type or an HTTP client, and `dataclasses` for a client). Generated modules are the others its annotations name: a
  * reference to a declaration in another generated module is written with its full dotted path, so the
  * import binds the top package.
  */
@@ -38,6 +38,8 @@ function importsOf(mod: PyModule): Imports {
     }
     if (decl.kind === "enum") stdlib.add("enum");
     if (decl.kind === "protocol" || decl.kind === "newtype") stdlib.add("typing");
+    // A client is a dataclass whose overrides are `typing.override`.
+    if (decl.kind === "client") stdlib.add("dataclasses").add("typing");
   }
   const project = [...referenced].filter((m) => m !== mod.name && !IMPORTED_STDLIB_MODULES.has(m));
   return { stdlib: [...stdlib].sort(), project: project.sort() };

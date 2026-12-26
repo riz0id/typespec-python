@@ -25,3 +25,7 @@ npm-debug.log*
 .idea/
 .vscode/
 *.swp
+
+# Python packaging output of python/
+*.egg-info/
+python/build/

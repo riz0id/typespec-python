@@ -1,6 +1,6 @@
 # `@python_str`
 
-`@python_str("format")` sets the `__str__` of a model's class. The format is a string whose placeholders are the model's properties, named as they are in TypeSpec. The emitter writes it as an f-string over `self`, so the output is ordinary Python that mypy and ruff check. Without the decorator a class keeps the `__str__` it inherits, which is `object.__str__` for a plain model, and the repr for an `@error` root.
+`@python_str("format")` sets the `__str__` of a model's class. The format is a string whose placeholders are the model's properties, named as they are in TypeSpec. The emitter writes it as an f-string over `self`, so the output is ordinary Python that ty and ruff check. Without the decorator a class keeps the `__str__` it inherits, which is `object.__str__` for a plain model, and the repr for an `@error` root.
 
 ## Rules
 

@@ -1,14 +1,30 @@
 #!/usr/bin/env bash
-# Check every golden Python tree: mypy in strict mode, ruff lint and format, and an import of every
-# module. Each fixture's expected/ directory is the working directory, so generated modules can import
-# each other by their dotted names.
+# Check the Python runtime in python/ and every golden Python tree: ty, ruff lint and format, and an
+# import of every module. The runtime's unit tests run too. Each fixture's expected/ directory is the
+# working directory, so generated modules can import each other by their dotted names. The runtime is
+# on the path of every fixture, since a generated HTTP client imports `typespec_python.http`.
 set -euo pipefail
 
 # Keep bytecode out of the golden trees; the goldens are compared file by file.
 export PYTHONDONTWRITEBYTECODE=1
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+runtime="$root/python"
 status=0
+
+# The output needs Python 3.13 for a type parameter default, `class Page[T = str]`.
+ty_check() {
+  ty check --python-version 3.13 --error-on-warning --no-progress "$@"
+}
+
+echo "py: runtime"
+(
+  cd "$runtime"
+  ty_check . || exit 1
+  ruff check --no-cache . || exit 1
+  ruff format --no-cache --check . || exit 1
+  python3 -m unittest discover -s tests || exit 1
+) || status=1
 
 for dir in "$root"/test/fixtures/*/; do
   expected="$dir/expected"
@@ -17,11 +33,17 @@ for dir in "$root"/test/fixtures/*/; do
   echo "py: $(basename "$dir")"
   (
     # Hand-written packages that the generated code imports, such as the extern-python fixture's.
+    paths=("$runtime")
     if [ -d "$dir/external" ]; then
-      export MYPYPATH="$dir/external" PYTHONPATH="$dir/external"
+      paths+=("$dir/external")
     fi
+    search=()
+    for path in "${paths[@]}"; do
+      search+=(--extra-search-path "$path")
+      export PYTHONPATH="$path${PYTHONPATH:+:$PYTHONPATH}"
+    done
     cd "$expected"
-    mypy --strict --no-incremental --cache-dir=/dev/null . || exit 1
+    ty_check "${search[@]}" . || exit 1
     ruff check --no-cache . || exit 1
     ruff format --no-cache --check . || exit 1
     python3 "$root/scripts/import_all.py" || exit 1

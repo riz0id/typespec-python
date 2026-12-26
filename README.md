@@ -8,12 +8,12 @@ A [TypeSpec](https://typespec.io) emitter that generates Python from TypeSpec.
 nix develop --command npm install       # TypeSpec compiler, TypeScript, Node type definitions
 nix develop --command npm run build     # compile src/ and test/ to dist/
 nix develop --command npm test          # unit, golden and diagnostic tests
-nix develop --command npm run test:py   # mypy --strict, ruff and an import of every golden module
+nix develop --command npm run test:py   # ty, ruff and an import of every golden module; the runtime's tests
 nix develop --command npm run check     # format check, lint, build, tests and Python checks, in order
 ```
 
 - The golden tests compile each fixture in `test/fixtures/<name>/` and compare the emitted files with `expected/` byte for byte. A fixture with a `diagnostics.json` also lists the diagnostic codes it must produce.
-- `npm run test:py` checks each golden tree as Python: `mypy --strict`, `ruff check`, `ruff format --check`, and an import of every module.
+- `npm run test:py` checks the HTTP runtime in `python/` and each golden tree as Python: `ty check`, `ruff check`, `ruff format --check`, and an import of every module. It also runs the runtime's unit tests.
 
 ### Formatting and linting
 
@@ -54,7 +54,17 @@ Output goes to `tsp-output/typespec-python/`. Each namespace becomes a module at
 
 If the emitter reports an error, it writes no files.
 
-The generated code uses only the standard library, and needs Python 3.12 or later (PEP 695 generics and `type` aliases). A module with a template parameter default, such as `model Page<T = string>`, needs Python 3.13 (PEP 696).
+The generated code uses only the standard library, and needs Python 3.12 or later (PEP 695 generics and `type` aliases). A module with a template parameter default, such as `model Page<T = string>`, needs Python 3.13 (PEP 696). The exception is an HTTP client, described below.
+
+### HTTP clients
+
+In a program that imports `@typespec/http`, each interface of a `@service` namespace becomes an async [httpx](https://www.python-httpx.org) client. Each operation becomes one method of the client. The class is a dataclass subclass of `typespec_python.http.AsyncServiceClient`, which this package ships in `python/` as the `typespec-python-runtime` distribution. The runtime needs Python 3.13 and httpx:
+
+```sh
+pip install ./python
+```
+
+The client's name is its interface's Python name, so name it with `@python_name`, as in `@python_name("AsyncDataClient") interface DataApi`. Its URL field (`data_url` for `AsyncDataClient`) defaults to the service's `@server` URL. See [design/http-client.md](design/http-client.md).
 
 ### Options
 
@@ -150,16 +160,18 @@ The root's exports follow semver from 1.0. Module paths, and the collector and a
 
 ### Errors
 
-- `invalid-python-name`: A name is not a valid Python identifier, is a hard keyword, or would shadow a standard-library module the output imports. Rename it with `@python_name`.
+- `invalid-python-name`: A name is not a valid Python identifier, is a hard keyword, would shadow a standard-library module the output imports, or is an HTTP client method that would replace its URL field or a member of `AsyncServiceClient` (`call`, `call_any`, `aclose`, `service_for`, `decode_error`, `decode_error_as`, `http_client`, `timeout`). Rename it with `@python_name`.
 - `invalid-enum-value`: An enum member's value does not suit its `@python_enum` base: a `StrEnum` member needs a string value, an `IntEnum` member needs an integer value if it has one, and a `Flag` or `IntFlag` member needs a non-negative integer value if it has one. A member with no value becomes `enum.auto()` for `IntEnum`, `Flag` and `IntFlag`.
 - `name-clash`: Two generated names are the same in one module, or two properties of a model with different origins share a name. Rename one with `@python_name`.
-- `unsupported-feature`: A feature has no mapping: a default value with no Python form (see [design/default-values.md](design/default-values.md)), such as a scalar constructor, an object of an `@extern_python` model, or an object that constructs its own model; a model with an indexer such as a `Record<T>` copied or extended, a property whose default is a template parameter, a union with `extends`, an unnamed union variant.
+- `unsupported-feature`: A feature has no mapping: for an HTTP client, a `@cookie` parameter, a multipart or file body, or a `@server` URL with parameters; a default value with no Python form (see [design/default-values.md](design/default-values.md)), such as a scalar constructor, an object of an `@extern_python` model, or an object that constructs its own model; a model with an indexer such as a `Record<T>` copied or extended, a property whose default is a template parameter, a union with `extends`, an unnamed union variant.
 - `unsupported-type`: A type has no mapping: a union expression or a tuple with an object-literal member, a fractional number literal, a template argument that is an object, array or scalar constructor value, a reference to a templated scalar.
 - `unsupported-constraint`: A template parameter's `extends` constraint has no Python bound: an object type or a value of one, `numeric`, or a constraint that names another parameter.
 - `module-cycle`: Two generated modules import each other.
 - `module-conflict`: A generated module has generated submodules, so it would have to be both a file and a package. Move one of the namespaces.
 - `invalid-extern-python`: An `@extern_python` path is not a dotted path of valid identifiers, its module is generated by the project or sits inside a generated module or contains one, or it is combined with `@python_name` or `@python_enum`.
 - `invalid-python-str`: A `@python_str` format is not valid for its model: a placeholder names a property the model does not have, a `@secret` property or a property of an `@extern_python` base, a placeholder is positional or has attribute, index or call syntax, or a brace is unbalanced. See [design/python-str-decorator.md](design/python-str-decorator.md).
+- `http-no-server`: A `@service` namespace that has an HTTP client has no `@server`, so the client has no URL.
+- `http-error-models`: An HTTP client's operations name more than one `@error` model. A client decodes every error response as one model.
 - `invalid-error-base`: An `@error` model extends a frozen model. An exception is not frozen, and Python does not let it inherit from a frozen class. Make the base mutable with `@python_dataclass`, or copy its properties with a spread. See [design/error-decorator.md](design/error-decorator.md).
 
 ### Warnings

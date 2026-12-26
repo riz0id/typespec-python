@@ -31,6 +31,7 @@ export * from "./collect/model.js";
 export * from "./collect/enum.js";
 export * from "./collect/union.js";
 export * from "./collect/interface.js";
+export * from "./collect/http.js";
 export * from "./collect/alias.js";
 export * from "./collect/params.js";
 export * from "./collect/scalar.js";

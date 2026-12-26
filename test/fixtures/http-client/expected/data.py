@@ -1,0 +1,219 @@
+from __future__ import annotations
+
+import builtins
+import dataclasses
+import enum
+import typing
+
+import httpx
+import typespec_python.http
+
+__all__ = [
+    "Address",
+    "AsyncDataClient",
+    "ConditionId",
+    "DataError",
+    "Envelope",
+    "Page",
+    "Pagination",
+    "PortfolioValue",
+    "Position",
+    "PositionStatus",
+    "UnixSeconds",
+]
+
+
+#: A wallet address.
+Address = typing.NewType("Address", str)
+
+
+#: The id of a market condition.
+ConditionId = typing.NewType("ConditionId", str)
+
+
+@dataclasses.dataclass(eq=False, kw_only=True)
+class DataError(builtins.Exception):
+    """What the API answers when a request fails."""
+
+    error: str
+
+    def __str__(self) -> str:
+        return builtins.repr(self)
+
+    def __reduce__(self) -> tuple[object, ...]:
+        return (type(self).__new__, (type(self),), self.__dict__)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Envelope[T]:
+    data: T
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Pagination:
+    next_cursor: str | None = None
+
+
+class PositionStatus(enum.Enum):
+    open = "open"
+    closed = "closed"
+
+
+#: Seconds since the Unix epoch.
+#:
+#: TypeSpec int64: the range is not enforced.
+UnixSeconds = typing.NewType("UnixSeconds", int)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Page[T]:
+    items: list[T]
+    pagination: Pagination
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class PortfolioValue:
+    user: Address
+    value: float
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Position:
+    user: Address
+    condition: ConditionId
+    size: float
+    status: PositionStatus
+
+
+@dataclasses.dataclass(kw_only=True, eq=False, repr=False)
+class AsyncDataClient(typespec_python.http.AsyncServiceClient):
+    """An async client of the Data API."""
+
+    #: The Data API's origin.
+    data_url: str = "https://data-api.polymarket.com"
+
+    @typing.override
+    def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
+        return (
+            AsyncDataClient
+            if url.startswith(self.data_url)
+            else super().service_for(url)
+        )
+
+    @staticmethod
+    @typing.override
+    def decode_error(response: httpx.Response) -> Exception:
+        return typespec_python.http.AsyncServiceClient.decode_error_as(
+            DataError, response
+        )
+
+    async def get_positions(
+        self,
+        *,
+        user: Address | None = None,
+        condition: list[ConditionId] | None = None,
+        status: PositionStatus | None = None,
+        filter_amount: float | None = None,
+        start: UnixSeconds | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Page[Position]:
+        """List positions. Needs `user`, `condition`, or both.
+
+        ``GET /v2/positions``
+
+        Args:
+            user: The wallet whose positions to list.
+            condition: At most 20 conditions.
+            cursor: The `pagination.next_cursor` of the previous page.
+
+        limit: TypeSpec int32: the range is not enforced.
+        """
+        return await self.call(
+            "GET",
+            self.data_url + "/v2/positions",
+            Page[Position],
+            self.get_positions,
+            locals(),
+        )
+
+    async def get_value(
+        self, user: Address, *, condition: list[ConditionId] | None = None
+    ) -> Envelope[PortfolioValue]:
+        """The value of a wallet's positions.
+
+        ``GET /v2/value``
+        """
+        return await self.call(
+            "GET",
+            self.data_url + "/v2/value",
+            Envelope[PortfolioValue],
+            self.get_value,
+            locals(),
+        )
+
+    async def get_position(
+        self, id: str, *, tag: list[str] | None = None, sort_by: str | None = None
+    ) -> Envelope[Position]:
+        """``GET /v2/positions/{id}``"""
+        return await self.call(
+            "GET",
+            self.data_url + "/v2/positions/{id}",
+            Envelope[Position],
+            self.get_position,
+            locals(),
+            {"tag": ("query*", "tag"), "sort_by": ("query", "sortBy")},
+        )
+
+    async def create_position(
+        self, *, request_id: str | None = None, user: Address, size: float
+    ) -> Position:
+        """Open a position.
+
+        ``POST /v2/positions``
+        """
+        return await self.call(
+            "POST",
+            self.data_url + "/v2/positions",
+            Position,
+            self.create_position,
+            locals(),
+            {
+                "request_id": ("header", "x-request-id"),
+                "user": ("field", "user"),
+                "size": ("field", "size"),
+            },
+        )
+
+    async def delete_position(self, id: str) -> None:
+        """``DELETE /v2/positions/{id}``"""
+        await self.call(
+            "DELETE",
+            self.data_url + "/v2/positions/{id}",
+            type(None),
+            self.delete_position,
+            locals(),
+        )
+
+    async def get_status(self) -> PositionStatus:
+        """``GET /v2/status``"""
+        return await self.call(
+            "GET",
+            self.data_url + "/v2/status",
+            PositionStatus,
+            self.get_status,
+            locals(),
+        )
+
+    async def get_summary(self) -> PortfolioValue | Address:
+        """``GET /v2/summary``"""
+        return typing.cast(
+            PortfolioValue | Address,
+            await self.call_any(
+                "GET",
+                self.data_url + "/v2/summary",
+                PortfolioValue | Address,
+                self.get_summary,
+                locals(),
+            ),
+        )

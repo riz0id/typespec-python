@@ -16,6 +16,7 @@ import { checkDeclarationDirectives, checkDecorators, checkPythonNameTargets } f
 import { CollectContext, type DiagnosticSink, type Entry } from "./context.js";
 import { convertAlias, declareAlias, findAliasSites, type AliasSite } from "./alias.js";
 import { convertEnum } from "./enum.js";
+import { finishClients, HTTP_INTERFACE_DECORATORS, httpOperationsOf, httpRuntimeDeclarations } from "./http.js";
 import { convertInterface } from "./interface.js";
 import { convertModel } from "./model.js";
 import { typeLevelName } from "./naming.js";
@@ -32,13 +33,18 @@ type Declared = Model | Enum | Union | Interface | Scalar;
 /** The syntax node of a declaration. */
 type DeclaredNode = NonNullable<Declared["node"]>;
 
-/** Decorators with a meaning on this kind of declaration only: `@python_enum` on an enum, `@error` on a model. */
-function declarationDecorators(type: Model | Enum | Union | Interface): string[] {
+/**
+ * Decorators with a meaning on this kind of declaration only: `@python_enum` on an enum, `@error` on a model, and
+ * `@route` on the interface of an HTTP client.
+ */
+function declarationDecorators(ctx: CollectContext, type: Model | Enum | Union | Interface): readonly string[] {
   switch (type.kind) {
     case "Enum":
       return ["python_enum"];
     case "Model":
       return ["error", "python_dataclass", "python_error", "python_str"];
+    case "Interface":
+      return httpOperationsOf(ctx, type) === undefined ? [] : HTTP_INTERFACE_DECORATORS;
     default:
       return [];
   }
@@ -147,7 +153,7 @@ function declareNamespace(ctx: CollectContext, ns: Namespace, conversions: Conve
     const params = templateParams(type);
     const name = typeLevelName(ctx, type, type.name ?? "");
     if (name === undefined) continue;
-    checkDecorators(ctx, node, declarationDecorators(type));
+    checkDecorators(ctx, node, declarationDecorators(ctx, type));
     checkDeclarationDirectives(ctx, node);
     const entry = ctx.addEntry(node, module, name, params, !isInternal(node));
     entry.deprecated = deprecatedMessage(node);
@@ -189,6 +195,9 @@ export function collectProgram(program: Program, options: PythonEmitterOptions, 
   const ctx = new CollectContext(program, options, sink);
   const conversions: Conversion[] = [];
   checkPythonNameTargets(ctx);
+  for (const model of httpRuntimeDeclarations(program)) {
+    if (model.node !== undefined) declareIfExtern(ctx, model, model.node);
+  }
   declareNamespace(
     ctx,
     program.getGlobalNamespaceType(),
@@ -207,5 +216,6 @@ export function collectProgram(program: Program, options: PythonEmitterOptions, 
   }
 
   for (const run of conversions) run(ctx);
+  finishClients(ctx);
   return ctx;
 }

@@ -66,6 +66,15 @@ function typesOfDecl(decl: PyDecl): PyType[] {
       return [...paramTypes(decl.params), decl.target];
     case "newtype":
       return [decl.base];
+    case "client":
+      // `decode_error` takes an `httpx.Response`, so a client with an error model names `httpx`.
+      return [
+        decl.base,
+        ...(decl.errorType === undefined
+          ? []
+          : [decl.errorType, { kind: "con" as const, module: "httpx", name: "Response", args: [] }]),
+        ...decl.methods.flatMap((m) => [...m.params.map((p) => p.type), m.returns]),
+      ];
   }
 }
 

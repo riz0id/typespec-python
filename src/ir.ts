@@ -207,7 +207,55 @@ export interface PyNewType {
   exported: boolean;
 }
 
-export type PyDecl = PyDataclass | PyEnum | PyProtocol | PyAlias | PyNewType;
+/**
+ * Where an argument goes in an HTTP request, as `typespec_python.http.Location` names it. `query*` is a query parameter
+ * whose list value repeats the parameter (`explode: true`). `body` is the whole body, and `field` is one property of an
+ * object body.
+ */
+export type PyWireLocation = "path" | "query" | "query*" | "header" | "body" | "field";
+
+/** One operation of an HTTP client: a method that sends its request through `AsyncServiceClient.call`. */
+export interface PyClientMethod extends PyMethod {
+  /** The HTTP verb, upper case: `GET`. */
+  verb: string;
+  /** The route of the operation, with a `{name}` placeholder for each path parameter: `/v2/positions/{id}`. */
+  path: string;
+  /**
+   * The location and wire name of each parameter that does not take the default: a path parameter whose `{name}` is
+   * its Python name, or a comma-joined query parameter of the same name. Only those parameters are listed, and it is
+   * absent when every parameter takes the default.
+   */
+  wire?: { name: string; location: PyWireLocation; wireName: string }[];
+  /**
+   * Whether the return type is a class, which `call` takes as `type[T]`. Any other type (a union, a `Literal`, a
+   * `type` alias, a new type) goes through `call_any`, and the result is cast to the return type.
+   */
+  classReturn: boolean;
+}
+
+/**
+ * An HTTP client, which an interface of a `@typespec/http` service becomes: a dataclass subclass of the runtime's
+ * `AsyncServiceClient`. Its URL field holds the origin of the service, from `@server`.
+ */
+export interface PyClient {
+  kind: "client";
+  name: string;
+  /** `typespec_python.http.AsyncServiceClient`, through the `Python.Http` declaration of the library. */
+  base: PyType;
+  /** The name of the URL field, such as `data_url`. */
+  urlField: string;
+  /** The URL of the service's `@server`. */
+  url: string;
+  /** The description of the `@server`, the doc of the URL field. */
+  urlDoc?: PyDoc;
+  /** The `@error` model that an error response decodes to. Without one the base's `decode_error` is kept. */
+  errorType?: PyType;
+  methods: PyClientMethod[];
+  doc?: PyDoc;
+  exported: boolean;
+}
+
+export type PyDecl = PyDataclass | PyEnum | PyProtocol | PyAlias | PyNewType | PyClient;
 
 export interface PyModule {
   /** Dotted Python module name, such as `pets.dogs`. */

@@ -1,6 +1,8 @@
 import type {
   PyAlias,
   PyCheck,
+  PyClient,
+  PyClientMethod,
   PyDataclass,
   PyDecl,
   PyDoc,
@@ -14,7 +16,7 @@ import type {
   PyTypeParam,
 } from "../ir.js";
 import { decimalLiteral, defaultDoc, factoryDoc, isFactoryDefault, renderDefault } from "./default.js";
-import { assignmentLines, atom, group, LINE_LENGTH, plain, type Doc, type Item } from "./layout.js";
+import { assignmentLines, atom, group, layoutLines, LINE_LENGTH, plain, type Doc, type Item } from "./layout.js";
 import { renderType, type RenderContext } from "./type.js";
 import { pyString } from "./string.js";
 
@@ -369,14 +371,7 @@ function renderEnum(decl: PyEnum): string[] {
  * one, so the parameters from the first optional one on are keyword-only, after a `*`.
  */
 function renderParams(params: PyMethod["params"], ctx: RenderContext): string {
-  const parts: string[] = [];
-  const firstOptional = params.findIndex((p) => p.optional);
-  params.forEach((p, i) => {
-    if (firstOptional !== -1 && i === firstOptional) parts.push("*");
-    const type = renderType(p.type, ctx);
-    parts.push(p.optional ? `${p.name}: ${type} = None` : `${p.name}: ${type}`);
-  });
-  return ["self", ...parts].join(", ");
+  return ["self", ...paramTexts(params, ctx)].join(", ");
 }
 
 /** A method signature. Without a docstring the body is `...` on the same line, as `ruff format` writes it. */
@@ -411,6 +406,127 @@ function renderNewType(decl: PyNewType, ctx: RenderContext): string[] {
   return lines;
 }
 
+/**
+ * A `def` statement at `indent`, laid out as `ruff format` writes it: on one line when it fits, else with its parameters
+ * on one line of their own, else one parameter per line. The parameters after the first optional one are keyword-only.
+ */
+function defLines(indent: string, head: string, params: readonly string[], returns: string): string[] {
+  return layoutLines(
+    indent,
+    "",
+    group(
+      `${head}(`,
+      `) -> ${returns}:`,
+      params.map((p) => plain(atom(p))),
+    ),
+    "",
+  );
+}
+
+/** The parameters of a method after `self`, each as it is written, with `*` before the first optional one. */
+function paramTexts(params: PyMethod["params"], ctx: RenderContext): string[] {
+  const parts: string[] = [];
+  const firstOptional = params.findIndex((p) => p.optional);
+  params.forEach((p, i) => {
+    if (firstOptional !== -1 && i === firstOptional) parts.push("*");
+    const type = renderType(p.type, ctx);
+    parts.push(p.optional ? `${p.name}: ${type} = None` : `${p.name}: ${type}`);
+  });
+  return parts;
+}
+
+/**
+ * The type a client method passes to `call`, as a run-time expression. `None` is the class `type(None)`, since
+ * `call` takes a class.
+ */
+function responseTypeExpr(type: PyType, ctx: RenderContext): string {
+  return type.kind === "none" ? "type(None)" : renderType(type, ctx);
+}
+
+/**
+ * One method of a client. It passes its verb, its URL, its return type, itself and its `locals()` to `call`, and the
+ * placements of its parameters when some do not take the default. A return type that is not a class goes through
+ * `call_any`, and the result is cast to it. A method that returns `None` awaits the call without returning it.
+ */
+function renderClientMethod(method: PyClientMethod, decl: PyClient, ctx: RenderContext): string[] {
+  const returns = renderType(method.returns, ctx);
+  const signature = defLines("    ", `async def ${method.name}`, ["self", ...paramTexts(method.params, ctx)], returns);
+  const args: Item[] = [
+    pyString(method.verb),
+    `self.${decl.urlField} + ${pyString(method.path)}`,
+    responseTypeExpr(method.returns, ctx),
+    `self.${method.name}`,
+    "locals()",
+  ].map((text) => plain(atom(text)));
+  if (method.wire !== undefined) {
+    const entries = method.wire.map((w) => ({
+      label: `${pyString(w.name)}: `,
+      value: atom(`(${pyString(w.location)}, ${pyString(w.wireName)})`),
+    }));
+    args.push(plain(group("{", "}", entries)));
+  }
+  let body: string[];
+  if (method.returns.kind === "none") {
+    body = layoutLines("        ", "await ", group("self.call(", ")", args), "");
+  } else if (method.classReturn) {
+    body = layoutLines("        ", "return await ", group("self.call(", ")", args), "");
+  } else {
+    const call = group("await self.call_any(", ")", args);
+    body = layoutLines("        ", "return ", group("typing.cast(", ")", [plain(atom(returns)), plain(call)]), "");
+  }
+  return [...signature, ...(method.doc ? docstring(method.doc, "        ") : []), ...body];
+}
+
+/**
+ * An HTTP client: a dataclass subclass of `AsyncServiceClient`. Its URL field defaults to the service's URL. It
+ * answers `service_for` for URLs under that field and defers others to the next class, and it decodes an error
+ * response as the service's `@error` model when there is one.
+ */
+function renderClient(decl: PyClient, ctx: RenderContext): string[] {
+  const base = renderType(decl.base, ctx);
+  const urlField = [
+    ...(decl.urlDoc ? attributeDoc(decl.urlDoc, "    ") : []),
+    `    ${decl.urlField}: str = ${pyString(decl.url)}`,
+  ];
+  const choice = [decl.name, `if url.startswith(self.${decl.urlField})`, "else super().service_for(url)"];
+  const flatChoice = `        return ${choice.join(" ")}`;
+  const serviceFor = [
+    "    @typing.override",
+    ...defLines("    ", "def service_for", ["self", "url: str"], `type[${base}]`),
+    ...(flatChoice.length <= LINE_LENGTH
+      ? [flatChoice]
+      : ["        return (", ...choice.map((part) => `            ${part}`), "        )"]),
+  ];
+  const decodeError =
+    decl.errorType === undefined
+      ? []
+      : [
+          "    @staticmethod",
+          "    @typing.override",
+          ...defLines("    ", "def decode_error", ["response: httpx.Response"], "Exception"),
+          ...layoutLines(
+            "        ",
+            "return ",
+            group(`${base}.decode_error_as(`, ")", [
+              plain(atom(renderType(decl.errorType, ctx))),
+              plain(atom("response")),
+            ]),
+            "",
+          ),
+        ];
+  return classLines(
+    ["@dataclasses.dataclass(kw_only=True, eq=False, repr=False)", `class ${decl.name}(${base}):`],
+    [
+      docBlock(decl.doc),
+      urlField,
+      serviceFor,
+      decodeError,
+      ...decl.methods.map((m) => renderClientMethod(m, decl, ctx)),
+    ],
+    "    pass",
+  );
+}
+
 /** The lines of one declaration, which the module joins with blank lines. */
 export function renderDecl(decl: PyDecl, ctx: RenderContext): string[] {
   switch (decl.kind) {
@@ -424,5 +540,7 @@ export function renderDecl(decl: PyDecl, ctx: RenderContext): string[] {
       return renderAlias(decl, ctx);
     case "newtype":
       return renderNewType(decl, ctx);
+    case "client":
+      return renderClient(decl, ctx);
   }
 }

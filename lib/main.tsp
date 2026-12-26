@@ -79,3 +79,13 @@ extern dec python_str(target: Model, format: valueof string);
  * class name, such as `"acme.models.User"`. The TypeSpec body is not checked against the class.
  */
 extern dec extern_python(target: Model | Enum | Union | Interface | Scalar, path: valueof string);
+
+namespace Python.Http {
+  /**
+   * The base class of every generated HTTP client, `typespec_python.http.AsyncServiceClient`, from the
+   * `typespec-python-runtime` package. An interface of a `@service` namespace becomes a subclass of it when the
+   * program imports `@typespec/http`. See `design/http-client.md`.
+   */
+  @extern_python("typespec_python.http.AsyncServiceClient")
+  model AsyncServiceClient {}
+}

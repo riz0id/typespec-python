@@ -18,11 +18,12 @@ export const sharedRoot = resolve(packageRoot, "test/shared");
 
 /**
  * Compiles TypeSpec files with the emitter selected and `import "typespec-python"` added to
- * `main.tsp`. Returns the emitter result and every diagnostic.
+ * `main.tsp`. Returns the emitter result and every diagnostic. `@typespec/http` can be resolved, but only a
+ * fixture that imports it uses it.
  */
 export const pythonTester = createTester(packageRoot, {
-  libraries: ["typespec-python"],
-}).importLibraries();
+  libraries: ["typespec-python", "@typespec/http"],
+}).import("typespec-python");
 
 /** The codes of diagnostics, without the library prefix, sorted. */
 export function diagnosticCodes(diagnostics: readonly { code: string }[]): string[] {
