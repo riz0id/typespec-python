@@ -87,10 +87,19 @@
           ];
           pythonImportsCheck = [ "typespec_python.http" ];
         };
+
+      # The runtime as an overlay of a Python package set, so `packageOverrides` adds
+      # `typespec-python-runtime` to that set, built from the set's own packages.
+      pythonOverlay = final: _: {
+        typespec-python-runtime = runtimeFor final;
+      };
     in
     {
       # `typespec-python.lib.runtimeFor pkgs.python315Packages` builds the runtime for another Python.
       lib = { inherit runtimeFor; };
+
+      # `packageOverrides = typespec-python.overlays.python` adds the runtime to a Python package set.
+      overlays.python = pythonOverlay;
 
       packages = forAllSystems (pkgs: {
         typespec-python = emitterFor pkgs;
