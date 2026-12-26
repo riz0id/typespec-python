@@ -40,4 +40,12 @@ interface OrdersApi {
   @route("/orders")
   @get
   get_orders(@query("tokenId") token_id?: string): Order[] | OrderError;
+
+  /** Its wire entry is too long for one line, so it wraps. */
+  @route("/orders/search")
+  @get
+  search_orders(
+    @query(#{ name: "makerAddressFilter", explode: true })
+    makers?: string[],
+  ): Order[] | OrderError;
 }

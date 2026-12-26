@@ -54,7 +54,7 @@ class AsyncOrdersClient(typespec_python.http.AsyncServiceClient):
     def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
         return (
             AsyncOrdersClient
-            if url.startswith(self.orders_url)
+            if typespec_python.http.within(url, self.orders_url)
             else super().service_for(url)
         )
 
@@ -73,7 +73,7 @@ class AsyncOrdersClient(typespec_python.http.AsyncServiceClient):
             Order,
             self.post_order,
             locals(),
-            {"order": ("body", "order")},
+            {"order": (typespec_python.http.Location.BODY, "order")},
         )
 
     async def get_orders(self, *, token_id: str | None = None) -> list[Order]:
@@ -84,5 +84,24 @@ class AsyncOrdersClient(typespec_python.http.AsyncServiceClient):
             list[Order],
             self.get_orders,
             locals(),
-            {"token_id": ("query", "tokenId")},
+            {"token_id": (typespec_python.http.Location.QUERY, "tokenId")},
+        )
+
+    async def search_orders(self, *, makers: list[str] | None = None) -> list[Order]:
+        """Its wire entry is too long for one line, so it wraps.
+
+        ``GET /orders/search``
+        """
+        return await self.call(
+            typespec_python.verbs.Verbs.GET,
+            self.orders_url + "/orders/search",
+            list[Order],
+            self.search_orders,
+            locals(),
+            {
+                "makers": (
+                    typespec_python.http.Location.QUERY_EXPLODE,
+                    "makerAddressFilter",
+                ),
+            },
         )

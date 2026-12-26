@@ -112,7 +112,18 @@ export interface PyField {
    * `metadata={"header": ...}`, which the HTTP runtime reads.
    */
   header?: string;
+  /**
+   * How the field's value is written on the wire when it is not written the default way, set by `@encode` on the
+   * property or on the scalar of its type. Written as `metadata={"encode": ...}`, which the HTTP runtime reads.
+   */
+  encode?: PyEncoding;
 }
+
+/**
+ * An encoding of `@encode` that is not the default of its type: the value of a member of
+ * `typespec_python.http.Encoding`. `string` is a number or boolean written as text.
+ */
+export type PyEncoding = "string" | "unixTimestamp" | "rfc7231" | "seconds" | "milliseconds" | "base64url";
 
 /**
  * A PEP 695 type parameter of a class or alias. `bound` is the template parameter's `extends` constraint, written
@@ -219,11 +230,11 @@ export interface PyNewType {
 }
 
 /**
- * Where an argument goes in an HTTP request, as `typespec_python.http.Location` names it. `query*` is a query parameter
- * whose list value repeats the parameter (`explode: true`). `body` is the whole body, and `field` is one property of an
- * object body.
+ * Where an argument goes in an HTTP request: the name of a member of `typespec_python.http.Location`. `QUERY_EXPLODE`
+ * is a query parameter whose list value repeats the parameter (`explode: true`). `BODY` is the whole body, and `FIELD`
+ * is one property of an object body.
  */
-export type PyWireLocation = "path" | "query" | "query*" | "header" | "body" | "field";
+export type PyLocation = "PATH" | "QUERY" | "QUERY_EXPLODE" | "HEADER" | "BODY" | "FIELD";
 
 /** One operation of an HTTP client: a method that sends its request through `AsyncServiceClient.call`. */
 export interface PyClientMethod extends PyMethod {
@@ -234,9 +245,9 @@ export interface PyClientMethod extends PyMethod {
   /**
    * The location and wire name of each parameter that does not take the default: a path parameter whose `{name}` is
    * its Python name, or a comma-joined query parameter of the same name. Only those parameters are listed, and it is
-   * absent when every parameter takes the default.
+   * absent when every parameter takes the default. A parameter with an `encoding` is listed too.
    */
-  wire?: { name: string; location: PyWireLocation; wireName: string }[];
+  wire?: { name: string; location: PyLocation; wireName: string; encoding?: PyEncoding }[];
   /**
    * Whether the return type is a class, which `call` takes as `type[T]`. Any other type (a union, a `Literal`, a
    * `type` alias, a new type) is passed as itself, and the result is cast to the return type.
@@ -244,6 +255,8 @@ export interface PyClientMethod extends PyMethod {
   classReturn: boolean;
   /** The id of the operation's `@useAuth` scheme, such as `"BearerAuth"`. Written as `auth="..."`. */
   auth?: string;
+  /** The encoding of the response body, when it is not the default of its type. Written as `encoding="..."`. */
+  encoding?: PyEncoding;
 }
 
 /**
@@ -257,6 +270,11 @@ export interface PyClient {
   base: PyType;
   /** `typespec_python.verbs.Verbs`, through the `Python.Http` declaration of the library. A verb is one of its members. */
   verbs: PyType;
+  /**
+   * `typespec_python.http.Location`, through the `Python.Http` declaration of the library. A parameter's place in the
+   * request is one of its members.
+   */
+  location: PyType;
   /** The name of the URL field, such as `data_url`. */
   urlField: string;
   /** The URL of the service's `@server`. */

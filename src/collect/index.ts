@@ -29,6 +29,7 @@ import { typeLevelName } from "./naming.js";
 import { convertTypeParams } from "./params.js";
 import { convertScalar } from "./scalar.js";
 import { convertUnion } from "./union.js";
+import { importsHttp } from "./wire.js";
 
 /** A conversion to run once every declaration has an entry. */
 type Conversion = (ctx: CollectContext) => void;
@@ -118,7 +119,8 @@ function declareScalar(ctx: CollectContext, scalar: Scalar, conversions: Convers
   if (module === undefined) return;
   const name = typeLevelName(ctx, scalar, scalar.name);
   if (name === undefined) return;
-  checkDecorators(ctx, node);
+  // An `@encode` on a scalar is the encoding of each field, parameter and response body of its type.
+  checkDecorators(ctx, node, importsHttp(ctx.program) ? ["encode"] : []);
   checkDeclarationDirectives(ctx, node);
   const entry = ctx.addEntry(node, module, name, [], !isInternal(node));
   entry.deprecated = deprecatedMessage(node);

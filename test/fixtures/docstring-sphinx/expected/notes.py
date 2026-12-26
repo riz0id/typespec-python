@@ -43,7 +43,7 @@ class AsyncNotesClient(typespec_python.http.AsyncServiceClient):
     def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
         return (
             AsyncNotesClient
-            if url.startswith(self.notes_url)
+            if typespec_python.http.within(url, self.notes_url)
             else super().service_for(url)
         )
 

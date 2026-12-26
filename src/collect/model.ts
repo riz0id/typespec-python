@@ -22,7 +22,7 @@ import { docOf } from "./docs.js";
 import { CONSTRAINT_DECORATORS, convertConstraints } from "./constraints.js";
 import { valueLevelName } from "./naming.js";
 import { convertStr } from "./str.js";
-import { importsHttp, WIRE_DECORATORS, wireOf } from "./wire.js";
+import { encodingOf, importsHttp, WIRE_DECORATORS, wireOf } from "./wire.js";
 import {
   builtinScalarOf,
   elementOf,
@@ -443,6 +443,12 @@ export function convertFields(ctx: CollectContext, model: Model, module: string,
       failed = true;
       continue;
     }
+    // Only the HTTP runtime reads an encoding, as it does a wire name.
+    const encode = importsHttp(ctx.program) ? encodingOf(ctx, prop.type, prop, prop) : null;
+    if (encode === undefined) {
+      failed = true;
+      continue;
+    }
     const defaultValue =
       prop.defaultValue === undefined ? undefined : convertValue(ctx, prop, prop.defaultValue, prop.type, model);
     if (prop.defaultValue !== undefined && defaultValue === undefined) {
@@ -469,6 +475,7 @@ export function convertFields(ctx: CollectContext, model: Model, module: string,
       ...constraints,
       inherited,
       ...wireOf(ctx.program, prop, name),
+      ...(encode === null ? {} : { encode }),
     });
   }
   return failed ? undefined : fields;

@@ -34,3 +34,11 @@ export function diagnosticCodes(diagnostics: readonly { code: string }[]): strin
 export function emitPython(options?: Record<string, unknown>) {
   return pythonTester.emit("typespec-python", options);
 }
+
+/**
+ * The emitter, selected for a program that does not import the library, as a project that only lists the emitter in
+ * `tspconfig.yaml` is. Such a program has no `Python.Http` declarations.
+ */
+export function emitPythonUnimported() {
+  return createTester(packageRoot, { libraries: ["typespec-python", "@typespec/http"] }).emit("typespec-python");
+}

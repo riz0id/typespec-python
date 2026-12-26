@@ -4,12 +4,13 @@ export const LINE_LENGTH = 88;
 /**
  * A Python expression, laid out for wrapping. An `atom` is text that does not split. A `group` is a bracketed list,
  * dict or call: its items are separated by commas, and it is wrapped when it does not fit. A group with `trailingComma`
- * always ends its items with a comma, as a tuple of one item must: `(1,)`. A `lambda` is `lambda: ` followed by its
+ * always ends its items with a comma, as a tuple of one item must: `(1,)`. A group that is `exploded` is written one
+ * item per line when it is wrapped, as `ruff format` writes a tuple. A `lambda` is `lambda: ` followed by its
  * body, which wraps where the body does.
  */
 export type Doc =
   | { kind: "atom"; text: string }
-  | { kind: "group"; open: string; close: string; items: Item[]; trailingComma?: boolean }
+  | { kind: "group"; open: string; close: string; items: Item[]; trailingComma?: boolean; exploded?: boolean }
   | { kind: "lambda"; body: Doc };
 
 /**
@@ -65,7 +66,7 @@ export function layoutLines(indent: string, label: string, doc: Doc, trailing: s
   const closing = `${indent}${doc.close}${trailing}`;
   const inner = `${indent}    ${doc.items.map(itemFlat).join(", ")}`;
   // A group that keeps its trailing comma is written one item per line, as `ruff format` does for a magic comma.
-  if (inner.length <= LINE_LENGTH && !doc.trailingComma) return [opening, inner, closing];
+  if (inner.length <= LINE_LENGTH && !doc.trailingComma && !doc.exploded) return [opening, inner, closing];
   return [opening, ...doc.items.flatMap((item) => layoutLines(`${indent}    `, item.label, item.value, ",")), closing];
 }
 

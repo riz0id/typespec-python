@@ -6,6 +6,7 @@ import contextlib
 import dataclasses
 import datetime
 import decimal
+import email.utils
 import enum
 import functools
 import inspect
@@ -25,6 +26,7 @@ from typespec_python.verbs import Verbs
 
 __all__: list[str] = [
     "AsyncServiceClient",
+    "Encoding",
     "Location",
     "Wire",
     "decode",
@@ -32,6 +34,7 @@ __all__: list[str] = [
     "encode_json",
     "encode_text",
     "request_note",
+    "within",
 ]
 
 
@@ -51,12 +54,40 @@ class Location(StrEnum):
     FIELD = "field"
 
 
-#: Where a generated client writes an argument: the values of ``Location``, which the generator emits as strings.
-type WireLocation = typing.Literal["path", "query", "query*", "header", "body", "field"]
+class Encoding(StrEnum):
+    """How a value is written on the wire when it is not written the default way, as TypeSpec's ``@encode`` declares.
 
-#: The location and wire name of each argument that does not take the default. By default an argument whose name is a
-#: ``{name}`` placeholder of the URL is a path parameter, and any other is a query parameter of the same name.
-type Wire = Mapping[str, tuple[WireLocation, str]]
+    ``string`` is a number or a boolean written as text, such as ``"12.5"``. ``unixTimestamp`` is a date and time as a
+    whole number of seconds since the Unix epoch, and ``rfc7231`` is one as an HTTP date. ``seconds`` and
+    ``milliseconds`` are a duration as a number. ``base64url`` is bytes in the URL-safe base64 alphabet.
+
+    A generated dataclass names the encoding of a field in the field's metadata, under ``"encode"``.
+    """
+
+    STRING = "string"
+    UNIX_TIMESTAMP = "unixTimestamp"
+    RFC7231 = "rfc7231"
+    SECONDS = "seconds"
+    MILLISECONDS = "milliseconds"
+    BASE64URL = "base64url"
+
+
+#: The location and wire name of each argument that does not take the default, and then its ``Encoding`` when it has
+#: one. By default an argument whose name is a ``{name}`` placeholder of the URL is a path parameter, and any other is
+#: a query parameter of the same name.
+type Wire = Mapping[str, tuple[Location, str] | tuple[Location, str, str]]
+
+
+def within(url: str, base: str) -> bool:
+    """
+    Whether ``url`` is ``base`` or a path under it, so ``https://a.example.com2`` is not within ``https://a.example.com``.
+
+    :param url: The URL of a request.
+    :param base: The URL of a service.
+    :returns: Whether the service serves ``url``.
+    """
+
+    return url == base or url.startswith(base + "/")
 
 
 class AsyncServiceClient(httpx.AsyncClient):
@@ -182,6 +213,7 @@ class AsyncServiceClient(httpx.AsyncClient):
         wire: Wire | None = None,
         *,
         auth: str | None = None,
+        encoding: str | None = None,
     ) -> T: ...
 
     @typing.overload
@@ -195,6 +227,7 @@ class AsyncServiceClient(httpx.AsyncClient):
         wire: Wire | None = None,
         *,
         auth: str | None = None,
+        encoding: str | None = None,
     ) -> object: ...
 
     async def call(
@@ -207,6 +240,7 @@ class AsyncServiceClient(httpx.AsyncClient):
         wire: Wire | None = None,
         *,
         auth: str | None = None,
+        encoding: str | None = None,
     ) -> object:
         """
         Send one operation's request and decode its response as ``response_type``.
@@ -223,9 +257,11 @@ class AsyncServiceClient(httpx.AsyncClient):
         :param values: The method's ``locals()``. An argument that is ``None``
             is not sent.
         :param wire: The location and wire name of each argument that does not
-            take the default.
+            take the default, and its ``Encoding`` when it has one.
         :param auth: The ``@useAuth`` scheme of the operation, whose credentials
             :meth:`auth_for` gives.
+        :param encoding: The ``Encoding`` of the response body, when it is not
+            written the default way.
         :returns: The decoded body of a successful response.
         :raises Exception: What :meth:`decode_error` of the class that serves
             ``url`` builds, for an error response.
@@ -243,24 +279,27 @@ class AsyncServiceClient(httpx.AsyncClient):
             if value is None:
                 continue
 
-            location, wire_name = place(name, url, wire)
+            location, wire_name, encode = place(name, url, wire)
 
             match location:
                 case Location.PATH:
                     url = url.replace(
-                        f"{{{wire_name}}}", urllib.parse.quote(text(value), safe="")
+                        f"{{{wire_name}}}",
+                        urllib.parse.quote(text(value, encode), safe=""),
                     )
                 case Location.QUERY:
-                    params.append((wire_name, text(value)))
+                    params.append((wire_name, text(value, encode)))
                 case Location.QUERY_EXPLODE:
                     items = value if isinstance(value, list | tuple) else [value]
-                    params.extend((wire_name, encode_text(item)) for item in items)
+                    params.extend(
+                        (wire_name, encode_text(item, encode)) for item in items
+                    )
                 case Location.HEADER:
-                    headers[wire_name] = text(value)
+                    headers[wire_name] = text(value, encode)
                 case Location.BODY:
-                    body, has_body = encode_json(value), True
+                    body, has_body = encode_json(value, encode), True
                 case Location.FIELD:
-                    fields[wire_name] = encode_json(value)
+                    fields[wire_name] = encode_json(value, encode)
 
         if fields:
             body, has_body = fields, True
@@ -290,66 +329,146 @@ class AsyncServiceClient(httpx.AsyncClient):
         if response_type is type(None) or not response.content:
             return None
 
-        if not is_json(response):
+        json_body: bool = is_json(response)
+
+        if not json_body:
             match response_type:
                 case builtins.str:
                     return response.text
                 case builtins.bytes:
                     return response.content
 
-        return decode(response_type, json_of(response), headers=response.headers)
+        try:
+            data: object = json_of(response)
+        except ValueError as error:
+            if json_body:
+                raise
+            content_type = response.headers.get("content-type")
+            raise TypeError(
+                f"cannot decode a {content_type} body as {response_type!r}"
+            ) from error
+
+        return decode(response_type, data, headers=response.headers, encoding=encoding)
 
 
 def place(
     name: str,
     url: str,
     wire: Wire | None = None,
-) -> tuple[Location, str]:
+) -> tuple[Location, str, str | None]:
     """
-    The location and wire name of an argument: from ``wire``, or else the default.
+    The location, wire name and encoding of an argument: from ``wire``, or else the default.
 
     :param name: The name of the argument.
     :param url: The URL, with a ``{name}`` placeholder for each path parameter.
-    :param wire: The location and wire name of each argument that does not take the default.
-    :returns: The location and the wire name.
+    :param wire: The location and wire name of each argument that does not take the default, and its encoding.
+    :returns: The location, the wire name, and the ``Encoding`` or ``None``.
     """
 
     if wire is not None and name in wire:
-        location, wire_name = wire[name]
-        return Location(location), wire_name
+        entry = wire[name]
+        return entry[0], entry[1], entry[2] if len(entry) == 3 else None
     else:
-        return (Location.PATH, name) if f"{{{name}}}" in url else (Location.QUERY, name)
+        location = Location.PATH if f"{{{name}}}" in url else Location.QUERY
+        return location, name, None
 
 
-def text(value: object) -> str:
+def text(value: object, encoding: str | None = None) -> str:
     """
     A path, query or header value: a list is comma-joined, as ``explode: false`` writes it.
 
     :param value: The value of the argument.
+    :param encoding: The ``Encoding`` of the value, or of each item of a list.
     :returns: Its text.
     """
 
     match value:
         case list() | tuple():
-            return ",".join(encode_text(item) for item in value)
+            return ",".join(encode_text(item, encoding) for item in value)
         case _:
+            return encode_text(value, encoding)
+
+
+def aware(value: datetime.datetime) -> datetime.datetime:
+    """
+    A date and time that has a timezone, which one on the wire needs.
+
+    :param value: The date and time.
+    :returns: ``value``.
+    :raises ValueError: When ``value`` is naive.
+    """
+
+    if value.utcoffset() is None:
+        raise ValueError(
+            "a naive datetime is ambiguous; give it a timezone, such as datetime.UTC"
+        )
+    return value
+
+
+def encode_as(value: object, encoding: str) -> object:
+    """
+    One value as the JSON data its ``Encoding`` writes: text or a number.
+
+    :param value: The value.
+    :param encoding: Its ``Encoding``.
+    :returns: Its JSON data.
+    :raises TypeError: When ``encoding`` does not apply to ``value``.
+    :raises ValueError: When ``encoding`` is not an ``Encoding``, or ``value`` is a naive date and time.
+    """
+
+    match Encoding(encoding), value:
+        case Encoding.STRING, _:
             return encode_text(value)
+        case Encoding.UNIX_TIMESTAMP, datetime.datetime():
+            return int(aware(value).timestamp())
+        case Encoding.RFC7231, datetime.datetime():
+            return email.utils.format_datetime(
+                aware(value).astimezone(datetime.UTC), usegmt=True
+            )
+        case Encoding.SECONDS, datetime.timedelta():
+            return whole(value / datetime.timedelta(seconds=1))
+        case Encoding.MILLISECONDS, datetime.timedelta():
+            return whole(value / datetime.timedelta(milliseconds=1))
+        case Encoding.BASE64URL, bytes():
+            return base64.urlsafe_b64encode(value).decode().rstrip("=")
+        case _:
+            raise TypeError(f"cannot encode {value!r} as {encoding}")
 
 
-def encode_text(value: object) -> str:
+def whole(number: float) -> int | float:
+    """
+    A number as an ``int`` when it has no fraction, so 7 seconds are written ``7``.
+
+    :param number: The number.
+    :returns: The same number.
+    """
+
+    return int(number) if number.is_integer() else number
+
+
+def encode_text(value: object, encoding: str | None = None) -> str:
     """
     One value as the text of a path, query or header parameter.
 
     :param value: The value.
+    :param encoding: Its ``Encoding``, when it is not written the default way.
     :returns: Its text.
     """
+
+    if encoding is not None:
+        return encode_text(encode_as(value, encoding))
 
     match value:
         case bool():
             return "true" if value else "false"
         case enum.Enum():
             return encode_text(value.value)
-        case datetime.datetime() | datetime.date() | datetime.time():
+        case datetime.datetime():
+            # A UTC date and time ends in ``Z``, as RFC 3339 writes it.
+            stamp = aware(value).isoformat()
+            utc = value.utcoffset() == datetime.timedelta(0)
+            return stamp.removesuffix("+00:00") + "Z" if utc else stamp
+        case datetime.date() | datetime.time():
             return value.isoformat()
         case datetime.timedelta():
             return duration(value)
@@ -359,30 +478,39 @@ def encode_text(value: object) -> str:
             return str(value)
 
 
-def encode_json(value: object) -> object:
+def encode_json(value: object, encoding: str | None = None) -> object:
     """
     A value as JSON data.
 
     A dataclass is an object of its fields, without those that are ``None``. A field is written under its metadata's
-    ``"json"`` name when it has one, and a field whose metadata names a ``"header"`` is not part of the body.
+    ``"json"`` name when it has one, with its metadata's ``"encode"`` as its encoding, and a field whose metadata names
+    a ``"header"`` is not part of the body.
 
     :param value: The value.
+    :param encoding: The ``Encoding`` of the value, or of each item of a list or an object, when it is not written the
+        default way.
     :returns: Its JSON data.
     """
 
     match value:
         case _ if dataclasses.is_dataclass(value) and not isinstance(value, type):
             return {
-                f.metadata.get("json", f.name): encode_json(getattr(value, f.name))
+                f.metadata.get("json", f.name): encode_json(
+                    getattr(value, f.name), f.metadata.get("encode")
+                )
                 for f in dataclasses.fields(value)
                 if getattr(value, f.name) is not None and "header" not in f.metadata
             }
+        case list() | tuple():
+            return [encode_json(item, encoding) for item in value]
+        case dict():
+            return {str(k): encode_json(v, encoding) for k, v in value.items()}
+        case None:
+            return None
+        case _ if encoding is not None:
+            return encode_as(value, encoding)
         case enum.Enum():
             return encode_json(value.value)
-        case list() | tuple():
-            return [encode_json(item) for item in value]
-        case dict():
-            return {str(k): encode_json(v) for k, v in value.items()}
         case decimal.Decimal():
             return float(value)
         case (
@@ -448,17 +576,23 @@ def parse_duration(source: str) -> datetime.timedelta:
     :raises ValueError: When ``source`` is not an ISO 8601 duration.
     """
 
-    match DURATION.fullmatch(source), source:
-        case (None, _) | (_, "P" | "PT" | "-P" | "-PT"):
-            raise ValueError(f"not an ISO 8601 duration: {source!r}")
-        case re.Match() as found, _:
-            parts = {
-                k: float(v)
-                for k, v in found.groupdict().items()
-                if k != "sign" and v is not None
-            }
-            delta = datetime.timedelta(**parts)
-            return -delta if found["sign"] else delta
+    found = DURATION.fullmatch(source)
+    parts: dict[str, float] = (
+        {}
+        if found is None
+        else {
+            k: float(v)
+            for k, v in found.groupdict().items()
+            if k != "sign" and v is not None
+        }
+    )
+
+    # No part matches for ``P``, ``PT``, ``-P`` and ``-PT``, which are not durations.
+    if found is None or not parts:
+        raise ValueError(f"not an ISO 8601 duration: {source!r}")
+
+    delta = datetime.timedelta(**parts)
+    return -delta if found["sign"] else delta
 
 
 def is_json(response: httpx.Response) -> bool:
@@ -533,25 +667,24 @@ def decode(
     data: object,
     *,
     headers: Mapping[str, str] | None = None,
+    encoding: str | None = None,
 ) -> typing.Any:
     """
     JSON data decoded as ``tp``, a type that the emitter writes.
 
-    A dataclass field is read from its metadata's ``"json"`` name when it has one. When ``tp`` is a dataclass, a field
-    whose metadata names a ``"header"`` is read from ``headers``, the response headers, instead of from ``data``.
+    A dataclass field is read from its metadata's ``"json"`` name when it has one, with its metadata's ``"encode"`` as
+    its encoding. When ``tp`` is a dataclass, a field whose metadata names a ``"header"`` is read from ``headers``, the
+    response headers, instead of from ``data``.
 
     :param tp: The type to decode as.
     :param data: The JSON data.
     :param headers: The response headers.
+    :param encoding: The ``Encoding`` of the value, when it is not written the default way. It reaches the value
+        through a union, an alias, a new type, and the items of a list or an object.
     :returns: The decoded value.
     :raises TypeError: When ``data`` is not a ``tp``.
     """
 
-    if headers is not None:
-        cls = typing.get_origin(tp) or tp
-
-        if isinstance(cls, type) and dataclasses.is_dataclass(cls):
-            return decode_dataclass(cls, typing.get_args(tp), data, headers)
     if tp is typing.Any or tp is object:
         return data
     match tp:
@@ -560,9 +693,9 @@ def decode(
                 return None
             raise TypeError(f"expected null, got {data!r}")
         case typing.TypeAliasType():
-            return decode(tp.__value__, data)
+            return decode(tp.__value__, data, headers=headers, encoding=encoding)
         case typing.NewType():
-            return decode(tp.__supertype__, data)
+            return decode(tp.__supertype__, data, headers=headers, encoding=encoding)
 
     origin = typing.get_origin(tp)
     args = typing.get_args(tp)
@@ -571,7 +704,7 @@ def decode(
             errors: list[str] = []
             for member in args:
                 try:
-                    return decode(member, data)
+                    return decode(member, data, headers=headers, encoding=encoding)
                 except (TypeError, ValueError) as error:
                     errors.append(str(error))
             raise TypeError(f"{data!r} is none of {tp}: {'; '.join(errors)}")
@@ -582,6 +715,8 @@ def decode(
                     dict(zip(origin.__type_params__, args, strict=True)),
                 ),
                 data,
+                headers=headers,
+                encoding=encoding,
             )
         case typing.Literal:
             for value in args:
@@ -592,13 +727,16 @@ def decode(
         case builtins.list:
             match data:
                 case list():
-                    return [decode(args[0], item) for item in data]
+                    return [decode(args[0], item, encoding=encoding) for item in data]
                 case _:
                     raise TypeError(f"expected a list, got {data!r}")
         case builtins.dict:
             match data:
                 case dict():
-                    return {key: decode(args[1], value) for key, value in data.items()}
+                    return {
+                        key: decode(args[1], value, encoding=encoding)
+                        for key, value in data.items()
+                    }
                 case _:
                     raise TypeError(f"expected an object, got {data!r}")
         case builtins.tuple:
@@ -618,10 +756,10 @@ def decode(
     if not isinstance(cls, type):
         raise TypeError(f"cannot decode {tp!r}")
     if dataclasses.is_dataclass(cls):
-        return decode_dataclass(cls, args, data)
+        return decode_dataclass(cls, args, data, headers)
     if issubclass(cls, enum.Enum):
         return cls(data)
-    return decode_scalar(cls, data)
+    return decode_scalar(cls, data, encoding)
 
 
 def decode_dataclass(
@@ -642,18 +780,19 @@ def decode_dataclass(
             continue
         hint = substitute(hints[f.name], mapping)
         header = f.metadata.get("header")
+        encoding: str | None = f.metadata.get("encode")
         if header is not None:
             if headers is not None and header in headers:
                 with contextlib.suppress(TypeError, ValueError, ArithmeticError):
-                    kwargs[f.name] = decode_header(hint, headers[header])
+                    kwargs[f.name] = decode_header(hint, headers[header], encoding)
             continue
         key = f.metadata.get("json", f.name)
         if key in data:
-            kwargs[f.name] = decode(hint, data[key])
+            kwargs[f.name] = decode(hint, data[key], encoding=encoding)
     return cls(**kwargs)
 
 
-def decode_header(tp: object, raw: str) -> typing.Any:
+def decode_header(tp: object, raw: str, encoding: str | None = None) -> typing.Any:
     """A header's text, ``raw``, decoded as ``tp``.
 
     It is decoded as a string first, such as a date or an enum value, and else as the JSON value it spells, such as a
@@ -661,17 +800,65 @@ def decode_header(tp: object, raw: str) -> typing.Any:
 
     :param tp: The type to decode as.
     :param raw: The text of the header.
+    :param encoding: The ``Encoding`` of the value, when it is not written the default way.
     :returns: The decoded value.
     :raises TypeError: When ``raw`` is neither.
     :raises ValueError: When ``raw`` is neither.
     """
     try:
-        return decode(tp, raw)
+        return decode(tp, raw, encoding=encoding)
     except (TypeError, ValueError, ArithmeticError):
-        return decode(tp, json.loads(raw, parse_float=decimal.Decimal))
+        return decode(
+            tp, json.loads(raw, parse_float=decimal.Decimal), encoding=encoding
+        )
 
 
-def decode_scalar(cls: type, data: object) -> object:
+def decode_encoded(cls: type, data: object, encoding: str) -> object:
+    """
+    JSON data decoded as ``cls`` from what its ``Encoding`` writes.
+
+    :param cls: The class to decode as.
+    :param data: The JSON data.
+    :param encoding: The ``Encoding`` of the value.
+    :returns: The decoded value.
+    :raises TypeError: When ``data`` is not a ``cls`` in that encoding.
+    :raises ValueError: When ``encoding`` is not an ``Encoding``, or the text of ``data`` is not a ``cls``.
+    """
+
+    number = isinstance(data, int | float | decimal.Decimal) and not isinstance(
+        data, bool
+    )
+
+    match Encoding(encoding), cls, data:
+        case Encoding.STRING, builtins.bool, str() if data.lower() in ("true", "false"):
+            return data.lower() == "true"
+        case Encoding.STRING, builtins.int, str():
+            return int(data)
+        case Encoding.STRING, builtins.float, str():
+            return float(data)
+        case Encoding.STRING, decimal.Decimal, str():
+            return decimal.Decimal(data)
+        case Encoding.UNIX_TIMESTAMP, datetime.datetime, int() if number:
+            return datetime.datetime.fromtimestamp(data, datetime.UTC)
+        case Encoding.RFC7231, datetime.datetime, str():
+            return email.utils.parsedate_to_datetime(data)
+        case Encoding.SECONDS, datetime.timedelta, _ if number:
+            return datetime.timedelta(seconds=float(typing.cast(float, data)))
+        case Encoding.MILLISECONDS, datetime.timedelta, _ if number:
+            return datetime.timedelta(milliseconds=float(typing.cast(float, data)))
+        case Encoding.BASE64URL, builtins.bytes, str():
+            return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+        case _:
+            raise TypeError(
+                f"expected {cls.__name__} encoded as {encoding}, got {data!r}"
+            )
+
+
+def decode_scalar(cls: type, data: object, encoding: str | None = None) -> object:
+    # A number or boolean that is encoded as text is still read when the service sends it as itself.
+    if encoding is not None and (encoding != Encoding.STRING or isinstance(data, str)):
+        return decode_encoded(cls, data, encoding)
+
     match cls, data:
         case builtins.bool, bool():
             return data

@@ -64,21 +64,23 @@ function docBlock(doc: PyDoc | undefined): string[] {
   return doc ? docstring(doc, "    ") : [];
 }
 
-/** The entries of a field's `metadata` for the HTTP runtime: its JSON name and its response header. */
+/** The entries of a field's `metadata` for the HTTP runtime: its JSON name, its response header and its encoding. */
 function metadataEntries(field: PyField): Item[] {
   const entries: Item[] = [];
   if (field.jsonName !== undefined)
     entries.push({ label: `${pyString("json")}: `, value: atom(pyString(field.jsonName)) });
   if (field.header !== undefined)
     entries.push({ label: `${pyString("header")}: `, value: atom(pyString(field.header)) });
+  if (field.encode !== undefined)
+    entries.push({ label: `${pyString("encode")}: `, value: atom(pyString(field.encode)) });
   return entries;
 }
 
 /**
  * The call of a field that takes `dataclasses.field(...)`, because it has a factory, is `@secret`, or has a wire name.
  * A factory is `default_factory=`, and any other default is `default=`: the property's own value, or `None` for an
- * optional property. A `@secret` field adds `repr=False`, so `repr()` leaves it out. A JSON name or a response header
- * is `metadata=`, which the HTTP runtime reads.
+ * optional property. A `@secret` field adds `repr=False`, so `repr()` leaves it out. A JSON name, a response header
+ * or an encoding is `metadata=`, which the HTTP runtime reads.
  */
 function fieldCall(field: PyField, ctx: RenderContext): Doc {
   const items: Item[] = [];
@@ -108,7 +110,7 @@ function fieldLines(field: PyField, type: string, ctx: RenderContext): string[] 
     return [value === undefined ? head : `${head} = ${value}`];
   }
   const factory = field.default !== undefined && isFactoryDefault(field.default);
-  if (!field.secret && !factory && field.jsonName === undefined && field.header === undefined) {
+  if (!field.secret && !factory && metadataEntries(field).length === 0) {
     const value = field.default !== undefined ? renderDefault(field.default, ctx) : field.optional ? "None" : undefined;
     return [value === undefined ? head : `${head} = ${value}`];
   }
@@ -473,13 +475,23 @@ function renderClientMethod(method: PyClientMethod, decl: PyClient, ctx: RenderC
     "locals()",
   ].map((text) => plain(atom(text)));
   if (method.wire !== undefined) {
+    const location = renderType(decl.location, ctx);
     const entries = method.wire.map((w) => ({
       label: `${pyString(w.name)}: `,
-      value: atom(`(${pyString(w.location)}, ${pyString(w.wireName)})`),
+      // A tuple that does not fit is written one item per line.
+      value: {
+        ...group("(", ")", [
+          plain(atom(`${location}.${w.location}`)),
+          plain(atom(pyString(w.wireName))),
+          ...(w.encoding === undefined ? [] : [plain(atom(pyString(w.encoding)))]),
+        ]),
+        exploded: true,
+      },
     }));
     args.push(plain(group("{", "}", entries)));
   }
   if (method.auth !== undefined) args.push({ label: "auth=", value: atom(pyString(method.auth)) });
+  if (method.encoding !== undefined) args.push({ label: "encoding=", value: atom(pyString(method.encoding)) });
   let body: string[];
   if (method.returns.kind === "none") {
     body = layoutLines("        ", "await ", group("self.call(", ")", args), "");
@@ -494,7 +506,7 @@ function renderClientMethod(method: PyClientMethod, decl: PyClient, ctx: RenderC
 
 /**
  * An HTTP client: a dataclass subclass of `AsyncServiceClient`. Its URL field defaults to the service's URL. It
- * answers `service_for` for URLs under that field and defers others to the next class, and it decodes an error
+ * answers `service_for` for URLs within that field and defers others to the next class, and it decodes an error
  * response as the service's `@error` model when there is one.
  */
 function renderClient(decl: PyClient, ctx: RenderContext): string[] {
@@ -503,7 +515,9 @@ function renderClient(decl: PyClient, ctx: RenderContext): string[] {
     ...(decl.urlDoc ? attributeDoc(decl.urlDoc, "    ") : []),
     `    ${decl.urlField}: str = ${pyString(decl.url)}`,
   ];
-  const choice = [decl.name, `if url.startswith(self.${decl.urlField})`, "else super().service_for(url)"];
+  // `within` is a function of the runtime module, next to the base class.
+  const within = decl.base.kind === "con" ? renderType({ ...decl.base, name: "within" }, ctx) : "within";
+  const choice = [decl.name, `if ${within}(url, self.${decl.urlField})`, "else super().service_for(url)"];
   const flatChoice = `        return ${choice.join(" ")}`;
   const serviceFor = [
     "    @typing.override",

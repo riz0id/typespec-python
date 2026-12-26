@@ -69,7 +69,7 @@ extern dec python_error(target: Model, order?: Python.InheritOrder);
  * Sets the `__str__` of a model's generated class from a format string. Each `{name}` is a property of the model,
  * written as its TypeSpec name, and is replaced by that property's value. `{name!r}`, `{name!s}` and `{name!a}`
  * convert it, and `{name:spec}` formats it with a Python format spec. `{{` and `}}` are literal braces. A `@secret`
- * property cannot be named, since `str()` reaches logs. See `design/python-str-decorator.md`.
+ * property cannot be named, since `str()` reaches logs.
  */
 extern dec python_str(target: Model, format: valueof string);
 
@@ -84,7 +84,7 @@ namespace Python.Http {
   /**
    * The base class of every generated HTTP client, `typespec_python.http.AsyncServiceClient`, from the
    * `typespec-python-runtime` package. An interface of a `@service` namespace becomes a subclass of it when the
-   * program imports `@typespec/http`. See `design/http-client.md`.
+   * program imports `@typespec/http`.
    */
   @extern_python("typespec_python.http.AsyncServiceClient")
   model AsyncServiceClient {}
@@ -95,4 +95,11 @@ namespace Python.Http {
    */
   @extern_python("typespec_python.verbs.Verbs")
   enum Verbs {}
+
+  /**
+   * Where an argument goes in a request, `typespec_python.http.Location`, from the `typespec-python-runtime` package.
+   * A client method passes the place of a parameter to `call` as a member, such as `Location.HEADER`.
+   */
+  @extern_python("typespec_python.http.Location")
+  enum Location {}
 }

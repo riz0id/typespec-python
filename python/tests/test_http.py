@@ -12,7 +12,15 @@ import unittest
 
 import httpx
 
-from typespec_python.http import AsyncServiceClient, decode, encode_text
+from typespec_python.http import (
+    AsyncServiceClient,
+    Location,
+    decode,
+    decode_header,
+    encode_json,
+    encode_text,
+    within,
+)
 from typespec_python.verbs import Verbs
 
 Address = typing.NewType("Address", str)
@@ -83,7 +91,7 @@ class Client(AsyncServiceClient):
 
     @typing.override
     def service_for(self, url: str) -> type[AsyncServiceClient]:
-        return Client if url.startswith(self.api_url) else super().service_for(url)
+        return Client if within(url, self.api_url) else super().service_for(url)
 
     @staticmethod
     @typing.override
@@ -105,7 +113,7 @@ class Client(AsyncServiceClient):
             response_type=Page[Position],
             method=self.get_positions,
             values=locals(),
-            wire={"sort_by": ("query", "sortBy")},
+            wire={"sort_by": (Location.QUERY, "sortBy")},
         )
 
     async def get_position(
@@ -117,7 +125,7 @@ class Client(AsyncServiceClient):
             response_type=Envelope[Position],
             method=self.get_position,
             values=locals(),
-            wire={"tag": ("query*", "tag")},
+            wire={"tag": (Location.QUERY_EXPLODE, "tag")},
         )
 
     async def create(
@@ -132,9 +140,9 @@ class Client(AsyncServiceClient):
                 method=self.create,
                 values=locals(),
                 wire={
-                    "user": ("field", "user"),
-                    "size": ("field", "size"),
-                    "trace": ("header", "x-trace"),
+                    "user": (Location.FIELD, "user"),
+                    "size": (Location.FIELD, "size"),
+                    "trace": (Location.HEADER, "x-trace"),
                 },
             ),
         )
@@ -146,6 +154,28 @@ class Client(AsyncServiceClient):
             response_type=type(None),
             method=self.delete_position,
             values=locals(),
+        )
+
+    async def count(self) -> int:
+        return await self.call(
+            verb=Verbs.GET,
+            url=f"{self.api_url}/v2/count",
+            response_type=int,
+            method=self.count,
+            values=locals(),
+        )
+
+    async def get_time(
+        self, *, since: datetime.datetime | None = None
+    ) -> datetime.datetime:
+        return await self.call(
+            verb=Verbs.GET,
+            url=self.api_url + "/v2/time",
+            response_type=datetime.datetime,
+            method=self.get_time,
+            values=locals(),
+            wire={"since": (Location.QUERY, "since", "unixTimestamp")},
+            encoding="unixTimestamp",
         )
 
 
@@ -236,12 +266,104 @@ class TestRequests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(httpx.HTTPStatusError):
                 await c.delete_position("1")
 
+    async def test_encoded_query_and_return_value(self) -> None:
+        recorder = Recorder(body=1700000100)
+        async with client(recorder) as c:
+            now = await c.get_time(since=EPOCH_PLUS)
+        self.assertEqual(str(recorder.requests[0].url.params), "since=1700000000")
+        self.assertEqual(now, EPOCH_PLUS + datetime.timedelta(seconds=100))
+
     def test_service_for(self) -> None:
         c = Client()
         c.api_url = "https://other.example.com"
         self.assertIs(c.service_for("https://other.example.com/v2/x"), Client)
         with self.assertRaises(LookupError):
             c.service_for("https://api.example.com/v2/x")
+        with self.assertRaises(LookupError):
+            c.service_for("https://other.example.com2/x")
+
+    def test_within(self) -> None:
+        base = "https://api.example.com/v1"
+        self.assertTrue(within(base, base))
+        self.assertTrue(within(base + "/x", base))
+        self.assertFalse(within("https://api.example.com/v10/x", base))
+        self.assertFalse(
+            within("https://api.example.com2/x", "https://api.example.com")
+        )
+
+    async def test_text_body_that_is_json_is_decoded(self) -> None:
+        recorder = Recorder(body=42, content_type="text/plain")
+        async with client(recorder) as c:
+            self.assertEqual(await c.count(), 42)
+
+    async def test_text_body_that_is_not_json_is_a_type_error(self) -> None:
+        def answer(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200, content=b"hello", headers={"content-type": "text/plain"}
+            )
+
+        async with Client(transport=httpx.MockTransport(answer)) as c:
+            with self.assertRaisesRegex(TypeError, "text/plain.*int"):
+                await c.count()
+
+
+EPOCH_PLUS = datetime.datetime(2023, 11, 14, 22, 13, 20, tzinfo=datetime.UTC)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Encoded:
+    """One field per ``Encoding``, as the emitter writes them."""
+
+    price: decimal.Decimal = dataclasses.field(metadata={"encode": "string"})
+    expiration: int = dataclasses.field(metadata={"encode": "string"})
+    active: bool = dataclasses.field(metadata={"encode": "string"})
+    created: datetime.datetime = dataclasses.field(
+        metadata={"json": "createdAt", "encode": "unixTimestamp"}
+    )
+    modified: datetime.datetime = dataclasses.field(metadata={"encode": "rfc7231"})
+    ttl: datetime.timedelta = dataclasses.field(metadata={"encode": "seconds"})
+    lag: datetime.timedelta = dataclasses.field(metadata={"encode": "milliseconds"})
+    key: bytes = dataclasses.field(metadata={"encode": "base64url"})
+    closed: datetime.datetime | None = dataclasses.field(
+        default=None, metadata={"encode": "unixTimestamp"}
+    )
+    fills: list[datetime.datetime] = dataclasses.field(
+        default_factory=list, metadata={"encode": "unixTimestamp"}
+    )
+
+
+ENCODED_JSON: dict[str, object] = {
+    "price": "12.5",
+    "expiration": "0",
+    "active": "true",
+    "createdAt": 1700000000,
+    "modified": "Tue, 14 Nov 2023 22:13:20 GMT",
+    "ttl": 7,
+    "lag": 1500,
+    "key": "-_8",
+    "fills": [1700000000],
+}
+
+ENCODED = Encoded(
+    price=decimal.Decimal("12.5"),
+    expiration=0,
+    active=True,
+    created=EPOCH_PLUS,
+    modified=EPOCH_PLUS,
+    ttl=datetime.timedelta(seconds=7),
+    lag=datetime.timedelta(seconds=1.5),
+    key=b"\xfb\xff",
+    fills=[EPOCH_PLUS],
+)
+
+
+@dataclasses.dataclass(eq=False, kw_only=True)
+class SlowError(Exception):
+    reason: str
+    retry_after: datetime.timedelta | None = dataclasses.field(
+        default=None,
+        metadata={"header": "Retry-After", "encode": "seconds"},
+    )
 
 
 @dataclasses.dataclass(eq=False, kw_only=True)
@@ -251,6 +373,11 @@ class OtherError(Exception):
         default=None,
         metadata={"header": "Retry-After"},
     )
+
+
+type OtherErrorAlias = OtherError
+
+OtherErrorId = typing.NewType("OtherErrorId", OtherError)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -268,9 +395,7 @@ class OtherClient(AsyncServiceClient):
 
     @typing.override
     def service_for(self, url: str) -> type[AsyncServiceClient]:
-        return (
-            OtherClient if url.startswith(self.other_url) else super().service_for(url)
-        )
+        return OtherClient if within(url, self.other_url) else super().service_for(url)
 
     @staticmethod
     @typing.override
@@ -293,7 +418,7 @@ class OtherClient(AsyncServiceClient):
             response_type=Order,
             method=self.post_order,
             values=locals(),
-            wire={"order": ("body", "order")},
+            wire={"order": (Location.BODY, "order")},
             auth="KeyAuth",
         )
 
@@ -304,7 +429,7 @@ class OtherClient(AsyncServiceClient):
             response_type=list[str],
             method=self.get_books,
             values=locals(),
-            wire={"ids": ("body", "ids")},
+            wire={"ids": (Location.BODY, "ids")},
         )
 
 
@@ -466,6 +591,67 @@ class TestDecode(unittest.TestCase):
         self.assertEqual(decode(typing.Literal[Status.OPEN], "open"), Status.OPEN)
         with self.assertRaises(TypeError):
             decode(typing.Literal["a"], "c")
+
+    def test_headers_reach_a_dataclass_through_a_union_alias_or_new_type(self) -> None:
+        data = {"reason": "slow"}
+        headers = {"Retry-After": "7"}
+        for tp in (OtherError | Order, OtherErrorAlias, OtherErrorId):
+            with self.subTest(tp=tp):
+                self.assertEqual(decode(tp, data, headers=headers).retry_after, 7)
+
+    def test_each_encoding_round_trips(self) -> None:
+        self.assertEqual(decode(Encoded, ENCODED_JSON), ENCODED)
+        self.assertEqual(encode_json(ENCODED), ENCODED_JSON)
+
+    def test_encoded_optional_field(self) -> None:
+        decoded = decode(Encoded, {**ENCODED_JSON, "closed": 1700000000})
+        self.assertEqual(decoded.closed, EPOCH_PLUS)
+        self.assertEqual(decode(Encoded, {**ENCODED_JSON, "closed": None}).closed, None)
+        self.assertEqual(encode_json(decoded.closed, "unixTimestamp"), 1700000000)
+
+    def test_string_encoding_is_lenient_on_input(self) -> None:
+        self.assertIs(decode(bool, "True", encoding="string"), True)
+        self.assertIs(decode(bool, "FALSE", encoding="string"), False)
+        self.assertEqual(decode(int, 5, encoding="string"), 5)
+        with self.assertRaises(ValueError):
+            decode(int, "five", encoding="string")
+        with self.assertRaises(TypeError):
+            decode(bool, "yes", encoding="string")
+
+    def test_encoding_of_the_wrong_kind_of_value(self) -> None:
+        with self.assertRaises(TypeError):
+            decode(datetime.datetime, "2024-01-02T03:04:05Z", encoding="unixTimestamp")
+        with self.assertRaises(TypeError):
+            decode(datetime.timedelta, True, encoding="seconds")
+        with self.assertRaises(TypeError):
+            encode_json("text", "seconds")
+        with self.assertRaises(ValueError):
+            decode(int, "1", encoding="unknown")
+
+    def test_fractional_seconds_and_padded_base64url(self) -> None:
+        half = datetime.timedelta(seconds=0.5)
+        self.assertEqual(encode_json(half, "seconds"), 0.5)
+        self.assertEqual(decode(datetime.timedelta, 0.5, encoding="seconds"), half)
+        self.assertEqual(decode(bytes, "-_8=", encoding="base64url"), b"\xfb\xff")
+
+    def test_header_field_with_an_encoding(self) -> None:
+        error = decode(SlowError, {"reason": "slow"}, headers={"Retry-After": "7"})
+        self.assertEqual(error.retry_after, datetime.timedelta(seconds=7))
+        self.assertEqual(
+            decode_header(datetime.datetime, "1700000000", "unixTimestamp"), EPOCH_PLUS
+        )
+
+    def test_datetime_text(self) -> None:
+        self.assertEqual(encode_text(EPOCH_PLUS), "2023-11-14T22:13:20Z")
+        offset = datetime.timezone(datetime.timedelta(hours=2))
+        self.assertEqual(
+            encode_text(EPOCH_PLUS.astimezone(offset)), "2023-11-15T00:13:20+02:00"
+        )
+        self.assertEqual(encode_json([EPOCH_PLUS]), ["2023-11-14T22:13:20Z"])
+        self.assertEqual(encode_text(EPOCH_PLUS, "unixTimestamp"), "1700000000")
+        for encoding in (None, "unixTimestamp", "rfc7231"):
+            with self.subTest(encoding=encoding), self.assertRaises(ValueError):
+                encode_text(datetime.datetime(2024, 1, 2), encoding)
 
     def test_generic_dataclass(self) -> None:
         self.assertEqual(

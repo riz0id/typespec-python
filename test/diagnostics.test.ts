@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { urlFieldName } from "../src/collect/http.js";
-import { diagnosticCodes, emitPython } from "./tester.js";
+import { diagnosticCodes, emitPython, emitPythonUnimported } from "./tester.js";
 
 /** Codes reported for `files`, without the library prefix, sorted. */
 async function codesFor(files: Record<string, string>): Promise<string[]> {
@@ -881,6 +881,36 @@ describe("HTTP clients", () => {
       expected: ["unsupported-feature"],
     },
     {
+      name: "an operation that is not supported does not count its @error model",
+      code: `${http} ${service} namespace Pets; @error model A { a: string; } @error model B { b: string; } interface Api { @route("/a") @get a(): string | A; @route("/b") @get b(@cookie session: string): string | B; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "an array encoding is not supported",
+      code: `${http} ${service} namespace Pets; model Pet { @encode(ArrayEncoding.commaDelimited) tags: string[]; } interface Api { @get list(): Pet; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "an encoded scalar in a record is out of the encoding's reach",
+      code: `${http} ${service} namespace Pets; @encode(DateTimeKnownEncoding.unixTimestamp, int64) scalar Seconds extends utcDateTime; model Pet { seen: Record<Seconds>; } interface Api { @get list(): Pet; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "a union of two encodings has no one encoding",
+      code: `${http} ${service} namespace Pets; @encode(DateTimeKnownEncoding.unixTimestamp, int64) scalar Seconds extends utcDateTime; model Pet { seen: Seconds | utcDateTime; } interface Api { @get list(): Pet; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "response bodies with different encodings have no one encoding",
+      code: `${http} ${service} namespace Pets; @encode(DateTimeKnownEncoding.unixTimestamp, int64) scalar Seconds extends utcDateTime; interface Api { @get now(): { @statusCode _: 200; @body body: Seconds } | { @statusCode _: 201; @body body: string }; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "an @encode on a property, a parameter and a scalar is mapped",
+      code: `${http} ${service} namespace Pets; @encode(DateTimeKnownEncoding.unixTimestamp, int64) scalar Seconds extends utcDateTime; model Pet { @encode(string) weight: float64; born: Seconds; } interface Api { @get list(@query @encode(string) limit?: int32): Pet; }`,
+      expected: [],
+    },
+    {
       name: "a multipart body is not supported",
       code: `${http} ${service} namespace Pets; interface Api { @post upload(@header contentType: "multipart/form-data", @multipartBody body: { name: HttpPart<string> }): void; }`,
       expected: ["unsupported-feature"],
@@ -957,6 +987,18 @@ describe("HTTP clients", () => {
       assert.deepEqual(await codesFor({ "main.tsp": c.code }), c.expected);
     });
   }
+
+  it("a program that does not import the library has no runtime declarations for a client", async () => {
+    const [, diagnostics] = await emitPythonUnimported().compileAndDiagnose({
+      "main.tsp": `${http} ${service} namespace Pets; interface Api { @get list(): string; }`,
+    });
+    assert.deepEqual(diagnosticCodes(diagnostics), ["http-no-runtime"]);
+  });
+
+  it("an @encode has no meaning in a program without @typespec/http", async () => {
+    const code = "namespace Pets; model Pet { @encode(string) weight: float64; }";
+    assert.deepEqual(await codesFor({ "main.tsp": code }), ["unsupported-decorator"]);
+  });
 
   it("an interface outside an HTTP service is a protocol", async () => {
     const [result] = await emitPython().compileAndDiagnose({

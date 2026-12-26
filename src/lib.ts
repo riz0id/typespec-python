@@ -135,6 +135,12 @@ export const $lib = createTypeSpecLibrary({
         default: paramMessage`Client ${"name"} has more than one @error response model (${"models"}), but a client decodes every error response as one model. Use one @error model for the client's operations.`,
       },
     },
+    "http-no-runtime": {
+      severity: "error",
+      messages: {
+        default: paramMessage`Client ${"name"} needs the Python.Http declarations of the typespec-python library, which the program does not import. Add import "typespec-python"; to the program.`,
+      },
+    },
   },
   emitter: {
     // The schema is a JSON Schema literal, which the compiler's option types do not describe, so it is cast.

@@ -1,6 +1,5 @@
 /**
  * Built-in TypeSpec scalars and intrinsics, mapped to Python types.
- * See design/scalar-type-mapping.md.
  */
 export interface ScalarMapping {
   /** Module the type comes from, imported qualified. Absent for builtins, which are written bare. */

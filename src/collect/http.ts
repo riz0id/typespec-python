@@ -18,7 +18,7 @@ import {
 } from "@typespec/http";
 import { getPythonName } from "../decorators.js";
 import inheritedNames from "./inherited-names.json" with { type: "json" };
-import type { PyClient, PyClientMethod, PyDecl, PyType, PyWireLocation } from "../ir.js";
+import type { PyClient, PyClientMethod, PyDecl, PyEncoding, PyLocation, PyType } from "../ir.js";
 import { docWithNotes } from "./ast.js";
 import { checkMember } from "./checks.js";
 import { isEmitted, type CollectContext, type Entry } from "./context.js";
@@ -26,7 +26,7 @@ import { docOf, operationDocOf, type ArgDoc } from "./docs.js";
 import { convertParams, OPERATION_DECORATORS } from "./interface.js";
 import { valueLevelName } from "./naming.js";
 import { declaredType, toPyType, unionOf } from "./type-expr.js";
-import { importsHttp, namespaceAt } from "./wire.js";
+import { encodingOf, importsHttp, namespaceAt } from "./wire.js";
 
 /** The HTTP operations of an interface, and the service they belong to. */
 export interface HttpInterface {
@@ -129,7 +129,15 @@ const HTTP_OPERATION_DECORATORS: readonly string[] = [
 ];
 
 /** The `@typespec/http` decorators an HTTP client reads on a parameter: where it goes in the request. */
-const HTTP_PARAMETER_DECORATORS: readonly string[] = ["query", "path", "header", "cookie", "body", "bodyRoot"];
+const HTTP_PARAMETER_DECORATORS: readonly string[] = [
+  "query",
+  "path",
+  "header",
+  "cookie",
+  "body",
+  "bodyRoot",
+  "encode",
+];
 
 /**
  * The id of the one `@useAuth` scheme of an operation, `null` when it needs none, or `undefined` after its auth was
@@ -169,9 +177,9 @@ export function urlFieldName(className: string): string {
   return `${stem === "" ? "service" : snakeCase(stem)}_url`;
 }
 
-/** One parameter's place in the request, as `typespec_python.http.Location` names it, and its wire name. */
+/** One parameter's place in the request, a member of `typespec_python.http.Location`, and its wire name. */
 interface Placement {
-  location: PyWireLocation;
+  location: PyLocation;
   wireName: string;
 }
 
@@ -184,11 +192,11 @@ function placementOf(ctx: CollectContext, http: HttpOperation, source: ModelProp
   if (param !== undefined) {
     switch (param.type) {
       case "query":
-        return { location: param.explode ? "query*" : "query", wireName: param.name };
+        return { location: param.explode ? "QUERY_EXPLODE" : "QUERY", wireName: param.name };
       case "path":
-        return { location: "path", wireName: param.name };
+        return { location: "PATH", wireName: param.name };
       case "header":
-        return { location: "header", wireName: param.name };
+        return { location: "HEADER", wireName: param.name };
       case "cookie":
         ctx.report("unsupported-feature", source, { feature: "A @cookie parameter" });
         return undefined;
@@ -196,25 +204,30 @@ function placementOf(ctx: CollectContext, http: HttpOperation, source: ModelProp
   }
   const body = http.parameters.body;
   if (body?.property !== undefined && (body.property === source || body.property.name === source.name)) {
-    return { location: "body", wireName: source.name };
+    return { location: "BODY", wireName: source.name };
   }
-  return { location: "field", wireName: source.name };
+  return { location: "FIELD", wireName: source.name };
 }
 
-/** Whether a parameter takes the default placement of `call`, so it needs no entry in `wire`. */
-function isDefaultPlacement(name: string, path: string, placement: Placement): boolean {
-  if (placement.wireName !== name) return false;
+/** Whether a parameter takes the default placement of `call` and no encoding, so it needs no entry in `wire`. */
+function isDefaultPlacement(name: string, path: string, placement: Placement & { encoding?: PyEncoding }): boolean {
+  if (placement.wireName !== name || placement.encoding !== undefined) return false;
   const inPath = path.includes(`{${name}}`);
-  return placement.location === (inPath ? "path" : "query");
+  return placement.location === (inPath ? "PATH" : "QUERY");
 }
 
 /**
  * The success and error types of an operation's responses. A response whose type is an `@error` model is an error.
  * The others are its success bodies: one type, a union of several, or `None` for a response with no body.
  */
-function responsesOf(ctx: CollectContext, http: HttpOperation): { returns?: PyType; errors: Type[] } {
+function responsesOf(
+  ctx: CollectContext,
+  http: HttpOperation,
+): { returns?: PyType; encoding?: PyEncoding; errors: Type[] } {
   const errors: Type[] = [];
   const success: PyType[] = [];
+  // The encoding of each success body, which `call` takes once for the response.
+  const encodings = new Set<PyEncoding | null>();
   let failed = false;
   for (const response of http.responses) {
     if (isErrorModel(ctx.program, response.type)) {
@@ -234,12 +247,25 @@ function responsesOf(ctx: CollectContext, http: HttpOperation): { returns?: PyTy
         continue;
       }
       const converted = toPyType(ctx, body.type);
-      if (converted === undefined) failed = true;
-      else success.push(converted);
+      const encoding = encodingOf(ctx, body.type, http.operation);
+      if (converted === undefined || encoding === undefined) failed = true;
+      else {
+        success.push(converted);
+        encodings.add(encoding);
+      }
     }
   }
+  if (encodings.size > 1) {
+    ctx.report("unsupported-feature", http.operation, { feature: "Response bodies with different encodings" });
+    failed = true;
+  }
   if (failed) return { errors };
-  return { returns: success.length === 0 ? { kind: "none" } : unionOf(success), errors };
+  const [encoding] = encodings;
+  return {
+    returns: success.length === 0 ? { kind: "none" } : unionOf(success),
+    ...(encoding == null ? {} : { encoding }),
+    errors,
+  };
 }
 
 /** The Python name of an operation's one `@error` model, for its docstring, or `undefined` unless it has exactly one. */
@@ -287,21 +313,23 @@ function convertClientMethod(
   params.forEach((param, i) => {
     const source = sources[i];
     const placement = placementOf(ctx, http, source);
-    if (placement === undefined) {
+    const encoding = encodingOf(ctx, source.type, source, source);
+    if (placement === undefined || encoding === undefined) {
       placed = false;
       return;
     }
-    wire.push({ name: param.name, ...placement });
+    wire.push({ name: param.name, ...placement, ...(encoding === null ? {} : { encoding }) });
     const doc = docOf(ctx, source, source.node);
     if (doc !== undefined) args.push({ name: param.name, doc });
   });
 
   ctx.beginMember();
-  const { returns, errors: opErrors } = responsesOf(ctx, http);
-  errors.push(...opErrors);
+  const { returns, encoding, errors: opErrors } = responsesOf(ctx, http);
   notes.push(...[...new Set(ctx.pendingNotes)].map((note) => `returns: ${note}`));
   const auth = authOf(ctx, op);
   if (!placed || returns === undefined || auth === undefined) return undefined;
+  // Only a method that is kept counts toward the client's one `@error` model.
+  errors.push(...opErrors);
 
   const verb = http.verb.toUpperCase();
   const path = http.path;
@@ -318,6 +346,7 @@ function convertClientMethod(
     // Decided once every declaration is converted, by `finishClients`.
     classReturn: false,
     ...(auth === null ? {} : { auth }),
+    ...(encoding === undefined ? {} : { encoding }),
     doc: docWithNotes(
       operationDocOf(ctx, source, source.node, { route, args, raises: errorName(ctx, opErrors) }),
       notes,
@@ -340,7 +369,14 @@ export function convertClient(
   const base = baseModel === undefined ? undefined : declaredType(ctx, baseModel);
   const verbsModel = runtimeDeclaration(ctx.program, "Verbs");
   const verbs = verbsModel === undefined ? undefined : declaredType(ctx, verbsModel);
-  if (base === undefined || verbs === undefined) return undefined;
+  const locationModel = runtimeDeclaration(ctx.program, "Location");
+  const location = locationModel === undefined ? undefined : declaredType(ctx, locationModel);
+  if (base === undefined || verbs === undefined || location === undefined) {
+    // The compiler does not import the emitter's library on its own, so a project that never imports it has no
+    // `Python.Http` declarations.
+    ctx.report("http-no-runtime", iface, { name: entry.name });
+    return undefined;
+  }
 
   let failed = false;
   const servers = getServers(ctx.program, http.service.namespace);
@@ -389,6 +425,7 @@ export function convertClient(
     name: entry.name,
     base,
     verbs,
+    location,
     urlField,
     url: server.url.replace(/\/+$/, ""),
     urlDoc: server.description === undefined ? undefined : server.description.split("\n"),

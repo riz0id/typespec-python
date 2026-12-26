@@ -71,6 +71,7 @@ function typesOfDecl(decl: PyDecl): PyType[] {
       return [
         decl.base,
         ...(decl.methods.length === 0 ? [] : [decl.verbs]),
+        ...(decl.methods.some((m) => m.wire !== undefined) ? [decl.location] : []),
         ...(decl.errorType === undefined
           ? []
           : [decl.errorType, { kind: "con" as const, module: "httpx", name: "Response", args: [] }]),

@@ -29,7 +29,7 @@ class AsyncExchangeClient(typespec_python.http.AsyncServiceClient):
     def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
         return (
             AsyncExchangeClient
-            if url.startswith(self.exchange_url)
+            if typespec_python.http.within(url, self.exchange_url)
             else super().service_for(url)
         )
 
@@ -67,7 +67,7 @@ class AsyncExchangeClient(typespec_python.http.AsyncServiceClient):
             Order,
             self.post_order,
             locals(),
-            {"order": ("body", "order")},
+            {"order": (typespec_python.http.Location.BODY, "order")},
             auth="SignatureAuth",
         )
 

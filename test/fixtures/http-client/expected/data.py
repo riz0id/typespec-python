@@ -97,7 +97,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
     def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
         return (
             AsyncDataClient
-            if url.startswith(self.data_url)
+            if typespec_python.http.within(url, self.data_url)
             else super().service_for(url)
         )
 
@@ -162,7 +162,10 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
             Envelope[Position],
             self.get_position,
             locals(),
-            {"tag": ("query*", "tag"), "sort_by": ("query", "sortBy")},
+            {
+                "tag": (typespec_python.http.Location.QUERY_EXPLODE, "tag"),
+                "sort_by": (typespec_python.http.Location.QUERY, "sortBy"),
+            },
         )
 
     async def create_position(
@@ -179,9 +182,9 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
             self.create_position,
             locals(),
             {
-                "request_id": ("header", "x-request-id"),
-                "user": ("field", "user"),
-                "size": ("field", "size"),
+                "request_id": (typespec_python.http.Location.HEADER, "x-request-id"),
+                "user": (typespec_python.http.Location.FIELD, "user"),
+                "size": (typespec_python.http.Location.FIELD, "size"),
             },
         )
 
