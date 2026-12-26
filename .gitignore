@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Default TypeSpec emitter output directory ({cwd}/tsp-output/{emitter-name})
+tsp-output/
+
+# Nix build results and direnv cache
+result
+result-*
+.direnv/
+
+# Python caches from checking the generated goldens
+__pycache__/
+.mypy_cache/
+.ruff_cache/
+
+# npm logs
+npm-debug.log*
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
