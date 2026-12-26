@@ -20,11 +20,23 @@
       # Python 3.13 or later. Its unit tests run as the package's check.
       runtimeFor =
         pythonPackages:
+        let
+          # The repository layout the tests need: `python/`, and `src/collect/inherited-names.json`, which
+          # the generator reads too.
+          src = nixpkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = nixpkgs.lib.fileset.unions [
+              ./python
+              ./src/collect/inherited-names.json
+            ];
+          };
+        in
         pythonPackages.buildPythonPackage {
           pname = "typespec-python-runtime";
           version = "0.1.0";
           pyproject = true;
-          src = ./python;
+          inherit src;
+          sourceRoot = "${src.name}/python";
           build-system = [ pythonPackages.setuptools ];
           dependencies = [ pythonPackages.httpx ];
           nativeCheckInputs = [ pythonPackages.unittestCheckHook ];
