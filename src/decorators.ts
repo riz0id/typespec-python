@@ -162,6 +162,31 @@ export function getPythonStr(program: Program, target: Model): string | undefine
 }
 
 /**
+ * `@flatten` or `@flatten(":")` writes a model that is the value of a query parameter as one query parameter per
+ * field. The separator is stored as written, `"."` without one. The collector checks it, and the model's fields where
+ * the model is used.
+ */
+export function $flatten(context: DecoratorContext, target: Model, separator?: string): void {
+  context.program.stateMap($lib.stateKeys.flatten).set(target, separator ?? ".");
+}
+
+/**
+ * The separator of a `@flatten` model, between a query parameter's name and a field's, or `undefined` for a model that
+ * is not flattened. A copy made with `is` is flattened as its source is, since this is how the model is written, as
+ * with `@error`. A template's decorators never run, neither on the declaration nor on an instance that names its
+ * parameters, so the syntax of those is read, along the models each is copied from.
+ */
+export function getFlatten(program: Program, target: Model): string | undefined {
+  const stored = stateValue<string>(program, $lib.stateKeys.flatten, target);
+  if (stored !== undefined) return stored;
+  for (let current: Model | undefined = target; current !== undefined; current = current.sourceModel) {
+    const declaration = (current as { templateNode?: unknown }).templateNode ?? syntaxOf(current);
+    if (decoratorNames(declaration).includes("flatten")) return stringDecoratorArg(declaration, "flatten") ?? ".";
+  }
+  return undefined;
+}
+
+/**
  * Whether a model's own `@python_dataclass` makes its dataclass frozen, or `undefined` when it sets none. A template
  * declaration's decorators never run, and its instances do not give the declaration's class a setting, so neither
  * has one. A copy made with `is` takes none either, as with `@python_name`: its class is its own.

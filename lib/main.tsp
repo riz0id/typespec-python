@@ -80,6 +80,14 @@ extern dec python_str(target: Model, format: valueof string);
  */
 extern dec extern_python(target: Model | Enum | Union | Interface | Scalar, path: valueof string);
 
+/**
+ * Writes a model, when it is the value of a query parameter, as one query parameter per non-null field, named the
+ * parameter's name, then `separator`, then the field's name, as in `date.gte`. `separator` defaults to `"."`. Each
+ * field is written as a query parameter of its own type would be, so a list is comma-joined. Elsewhere, such as in a
+ * JSON body or a response, the model is written as usual.
+ */
+extern dec flatten(target: Model, separator?: valueof string);
+
 namespace Python.Http {
   /**
    * The base class of every generated HTTP client, `typespec_python.http.AsyncServiceClient`, from the

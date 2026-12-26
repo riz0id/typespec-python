@@ -49,7 +49,14 @@ function declarationDecorators(ctx: CollectContext, type: Model | Enum | Union |
     case "Enum":
       return ["python_enum"];
     case "Model":
-      return ["error", "python_dataclass", "python_error", "python_str"];
+      // `@flatten` says how a client writes a query parameter, so it means something only with `@typespec/http`.
+      return [
+        "error",
+        "python_dataclass",
+        "python_error",
+        "python_str",
+        ...(importsHttp(ctx.program) ? ["flatten"] : []),
+      ];
     case "Interface":
       return httpOperationsOf(ctx, type) === undefined ? [] : HTTP_INTERFACE_DECORATORS;
     default:

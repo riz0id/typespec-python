@@ -12,16 +12,9 @@ import unittest
 
 import httpx
 
-from typespec_python.http import (
-    AsyncServiceClient,
-    Location,
-    decode,
-    decode_header,
-    encode_json,
-    encode_text,
-    within,
-)
+from typespec_python.http import AsyncServiceClient, Location, within
 from typespec_python.verbs import Verbs
+from typespec_python.wire import decode, decode_header, encode_json, encode_text
 
 Address = typing.NewType("Address", str)
 
@@ -61,6 +54,24 @@ class ApiError(Exception):
 
 
 type Shape = int | str
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Interval[T]:
+    gt: T | None = None
+    gte: T | None = None
+    lt: T | None = None
+    lte: T | None = None
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Bounds:
+    at_least: decimal.Decimal | None = dataclasses.field(
+        default=None, metadata={"json": "atLeast", "encode": "string"}
+    )
+    since: datetime.datetime | None = dataclasses.field(
+        default=None, metadata={"encode": "unixTimestamp"}
+    )
 
 
 class Recorder:
@@ -178,6 +189,24 @@ class Client(AsyncServiceClient):
             encoding="unixTimestamp",
         )
 
+    async def get_rows(
+        self,
+        *,
+        date: list[datetime.date] | Interval[datetime.date] | None = None,
+        price: Bounds | None = None,
+    ) -> None:
+        await self.call(
+            verb=Verbs.GET,
+            url=self.api_url + "/v2/rows",
+            response_type=type(None),
+            method=self.get_rows,
+            values=locals(),
+            wire={
+                "date": (Location.QUERY_FLATTEN, "date", None, "."),
+                "price": (Location.QUERY_FLATTEN, "px", None, ":"),
+            },
+        )
+
 
 def client(recorder: Recorder) -> Client:
     return Client(transport=httpx.MockTransport(recorder))
@@ -272,6 +301,41 @@ class TestRequests(unittest.IsolatedAsyncioTestCase):
             now = await c.get_time(since=EPOCH_PLUS)
         self.assertEqual(str(recorder.requests[0].url.params), "since=1700000000")
         self.assertEqual(now, EPOCH_PLUS + datetime.timedelta(seconds=100))
+
+    async def test_flattened_query_writes_each_field(self) -> None:
+        recorder = Recorder()
+        async with client(recorder) as c:
+            await c.get_rows(
+                date=Interval(
+                    lt=datetime.date(2027, 1, 1), gte=datetime.date(2026, 12, 1)
+                )
+            )
+        self.assertEqual(
+            str(recorder.requests[0].url.params),
+            "date.gte=2026-12-01&date.lt=2027-01-01",
+        )
+
+    async def test_flattened_query_of_a_plain_value_is_a_query(self) -> None:
+        recorder = Recorder()
+        async with client(recorder) as c:
+            await c.get_rows(
+                date=[datetime.date(2026, 12, 11), datetime.date(2026, 12, 12)]
+            )
+        self.assertEqual(
+            recorder.requests[0].url.params.multi_items(),
+            [("date", "2026-12-11,2026-12-12")],
+        )
+
+    async def test_flattened_query_reads_field_metadata_and_separator(self) -> None:
+        recorder = Recorder()
+        async with client(recorder) as c:
+            await c.get_rows(
+                price=Bounds(at_least=decimal.Decimal("1.50"), since=EPOCH_PLUS)
+            )
+        self.assertEqual(
+            recorder.requests[0].url.params.multi_items(),
+            [("px:atLeast", "1.50"), ("px:since", "1700000000")],
+        )
 
     def test_service_for(self) -> None:
         c = Client()

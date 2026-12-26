@@ -82,6 +82,23 @@ client.data_url = "https://data.example.com"
   - `@encode(BytesKnownEncoding.base64url)` writes `bytes` in the URL-safe alphabet, without padding.
 
   A field keeps its encoding in its metadata, as `metadata={"encode": "unixTimestamp"}`. An encoding on a scalar applies to every field, parameter and response body of that scalar, also when it is optional or in an array. `rfc3339`, `ISO8601` and `base64` are the defaults and add nothing.
+- **Flattened query parameters:** a `@flatten` model that is the value of a `@query` parameter is written as one query parameter per field that is not `None`, named the parameter's name, a separator, and the field's JSON name:
+
+  ```typespec
+  @flatten
+  model Interval<T> { gt?: T; gte?: T; lt?: T; lte?: T; }
+
+  @get op get_rows(@query date?: plainDate[] | Interval<plainDate>): Row[];
+  ```
+
+  ```python
+  await client.get_rows(date=Interval(gte=datetime.date(2026, 12, 1), lt=datetime.date(2027, 1, 1)))
+  # GET /rows?date.gte=2026-12-01&date.lt=2027-01-01
+  await client.get_rows(date=[datetime.date(2026, 12, 11)])
+  # GET /rows?date=2026-12-11
+  ```
+
+  The separator is `"."`, or the argument of `@flatten(":")`. Each field is written as a query parameter of its type is, with its own `@encode`, so a list is comma-joined. A value of the parameter that is not the model is written as a plain query parameter. In a JSON body or a response the model is nested as usual.
 - **Dates and times:** a `datetime.datetime` is written as RFC 3339 text, with `Z` for UTC. A naive one has no timezone to write, so sending it raises `ValueError`.
 
 A spec that imports `@typespec/http` must be able to resolve it, like `typespec-python` itself, from a `node_modules` next to or above it. A project that links this package into its `node_modules` links `node_modules/@typespec` from this package too.
@@ -145,6 +162,8 @@ A method's docstring writes its sections as Sphinx fields: `:param name:`, `:ret
 
 In a program that imports `@typespec/http`, `@encodedName("application/json", ...)` and `@header` on a model property set the field's wire name, which the HTTP runtime reads. Without `@typespec/http` they are skipped with a warning.
 
+`@flatten` on a model, also only with `@typespec/http`, writes it as one query parameter per field when it is the value of a `@query` parameter, as "HTTP clients" describes. `@flatten(":")` sets the separator, which is `"."` otherwise. A copy made with `is` is flattened as its source is. Every field must be a scalar, an enum, a literal, a union of those or an array of those.
+
 Every other decorator is skipped with an `unsupported-decorator` warning.
 
 ## Using the emitter as a library
@@ -165,7 +184,7 @@ if (output !== undefined) {
 
 `generatePython` returns the generated modules in memory and writes nothing. It returns `undefined` when an error was reported. Its optional third argument is a sink that receives the collector's diagnostics, in place of reporting them on the program.
 
-The root exports the IR types (`PyModule`, `PyDecl`, ...), the renderer (`renderModule`), the collector (`collectProgram`, `CollectContext`), the analysis passes, the decorator readers (`getPythonName`, `getPythonEnumBase`, `getExternPython`, `getPythonStr`, `getValueBounds`, `getLengthBounds`, `getItemBounds`, `isSecretProperty`), the naming rules and the scalar table (`SCALARS`). Modules can also be imported by path, such as `typespec-python/collect/context`.
+The root exports the IR types (`PyModule`, `PyDecl`, ...), the renderer (`renderModule`), the collector (`collectProgram`, `CollectContext`), the analysis passes, the decorator readers (`getPythonName`, `getPythonEnumBase`, `getExternPython`, `getPythonStr`, `getFlatten`, `getValueBounds`, `getLengthBounds`, `getItemBounds`, `isSecretProperty`), the naming rules and the scalar table (`SCALARS`). Modules can also be imported by path, such as `typespec-python/collect/context`.
 
 These are our recommendations. Nothing is blocked, and each has a reason:
 
@@ -187,7 +206,8 @@ The root's exports follow semver from 1.0. Module paths, and the collector and a
 - `invalid-python-name`: A name is not a valid Python identifier, is a hard keyword, would shadow a standard-library module the output imports, or is an HTTP client method that would replace its URL field, a member of `AsyncServiceClient` (`call`, `auth_for`, `service_for`, `decode_error`, `decode_error_as`) or a public member of `httpx.AsyncClient` (such as `get`, `delete`, `send`, `aclose` or `timeout`). Rename it with `@python_name`.
 - `invalid-enum-value`: An enum member's value does not suit its `@python_enum` base: a `StrEnum` member needs a string value, an `IntEnum` member needs an integer value if it has one, and a `Flag` or `IntFlag` member needs a non-negative integer value if it has one. A member with no value becomes `enum.auto()` for `IntEnum`, `Flag` and `IntFlag`.
 - `name-clash`: Two generated names are the same in one module, or two properties of a model with different origins share a name. Rename one with `@python_name`.
-- `unsupported-feature`: A feature has no mapping: for an HTTP client, a `@cookie` parameter, a multipart or file body, a `@server` URL with parameters, an operation whose `@useAuth` has alternatives, an optional scheme or schemes used together, an `@encode` with an `ArrayEncoding` or an unknown name, a scalar with an `@encode` inside a record, a tuple, a template argument or a union of different encodings, or response bodies with different encodings; a default value with no Python form, such as a scalar constructor, an object of an `@extern_python` model, or an object that constructs its own model; a model with an indexer such as a `Record<T>` copied or extended, a property whose default is a template parameter, a union with `extends`, an unnamed union variant.
+- `invalid-flatten`: A `@flatten` model cannot be written as query parameters: its separator is empty, a field is a `@header` or is not a scalar, an enum, a literal or an array of those, or the name a field is written under, such as `date.gte`, is also another query parameter of the operation.
+- `unsupported-feature`: A feature has no mapping: for an HTTP client, a `@cookie` parameter, a multipart or file body, a `@server` URL with parameters, an operation whose `@useAuth` has alternatives, an optional scheme or schemes used together, an `@encode` with an `ArrayEncoding` or an unknown name, a scalar with an `@encode` inside a record, a tuple, a template argument or a union of different encodings, response bodies with different encodings, a `@flatten` model as a `@path` or `@header` parameter, in an array or a record, beside another `@flatten` model in a union, or as a query parameter with `explode` or its own `@encode`; a default value with no Python form, such as a scalar constructor, an object of an `@extern_python` model, or an object that constructs its own model; a model with an indexer such as a `Record<T>` copied or extended, a property whose default is a template parameter, a union with `extends`, an unnamed union variant.
 - `unsupported-type`: A type has no mapping: a union expression or a tuple with an object-literal member, a fractional number literal, a template argument that is an object, array or scalar constructor value, a reference to a templated scalar.
 - `unsupported-constraint`: A template parameter's `extends` constraint has no Python bound: an object type or a value of one, `numeric`, or a constraint that names another parameter.
 - `module-cycle`: Two generated modules import each other.

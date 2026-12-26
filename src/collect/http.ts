@@ -1,6 +1,9 @@
 import {
+  getEncode,
   isErrorModel,
   listServices,
+  resolveEncodedName,
+  walkPropertiesInherited,
   type Enum,
   type Interface,
   type Model,
@@ -13,10 +16,11 @@ import {
   getAuthenticationForOperation,
   getHttpService,
   getServers,
+  isHeader,
   type HttpOperation,
   type HttpService,
 } from "@typespec/http";
-import { getPythonName } from "../decorators.js";
+import { getFlatten, getPythonName } from "../decorators.js";
 import inheritedNames from "./inherited-names.json" with { type: "json" };
 import type { PyClient, PyClientMethod, PyDecl, PyEncoding, PyLocation, PyType } from "../ir.js";
 import { docWithNotes } from "./ast.js";
@@ -25,7 +29,7 @@ import { isEmitted, type CollectContext, type Entry } from "./context.js";
 import { docOf, operationDocOf, type ArgDoc } from "./docs.js";
 import { convertParams, OPERATION_DECORATORS } from "./interface.js";
 import { valueLevelName } from "./naming.js";
-import { declaredType, toPyType, unionOf } from "./type-expr.js";
+import { declaredType, elementOf, isArrayOf, toPyType, unionOf } from "./type-expr.js";
 import { encodingOf, importsHttp, namespaceAt } from "./wire.js";
 
 /** The HTTP operations of an interface, and the service they belong to. */
@@ -177,21 +181,139 @@ export function urlFieldName(className: string): string {
   return `${stem === "" ? "service" : snakeCase(stem)}_url`;
 }
 
-/** One parameter's place in the request, a member of `typespec_python.http.Location`, and its wire name. */
+/**
+ * One parameter's place in the request, a member of `typespec_python.http.Location`, and its wire name. A flattened
+ * query parameter also has its separator, and the name each field of its model is written under, such as `date.gte`.
+ */
 interface Placement {
   location: PyLocation;
   wireName: string;
+  separator?: string;
+  fieldNames?: string[];
+}
+
+/** The `@flatten` models a type names: those it is or has as a union variant, and whether one is inside a collection. */
+interface Flattened {
+  models: { model: Model; separator: string }[];
+  nested: boolean;
+}
+
+function flattenedIn(program: Program, type: Type, inside = false, found: Flattened = { models: [], nested: false }) {
+  if (type.kind === "Union") {
+    for (const variant of type.variants.values()) flattenedIn(program, variant.type, inside, found);
+  } else if (type.kind === "Model") {
+    const separator = getFlatten(program, type);
+    const element = type.indexer?.value;
+    if (separator === undefined) {
+      if (element !== undefined) flattenedIn(program, element, true, found);
+    } else if (inside) found.nested = true;
+    else found.models.push({ model: type, separator });
+  }
+  return found;
+}
+
+/**
+ * Whether a value of a type is text in a query parameter: a scalar, an enum, a literal, a union of those, or an array
+ * of those, which is comma-joined. A model, a record, a tuple and an array of arrays are not.
+ */
+function isTextLike(ctx: CollectContext, type: Type, array = true): boolean {
+  switch (type.kind) {
+    case "Scalar":
+    case "Enum":
+    case "EnumMember":
+    case "String":
+    case "Number":
+    case "Boolean":
+      return true;
+    case "Intrinsic":
+      return type.name === "null";
+    case "Union":
+      return [...type.variants.values()].every((variant) => isTextLike(ctx, variant.type, array));
+    case "Model": {
+      const element = array && isArrayOf(ctx, type) ? elementOf(type) : undefined;
+      return element !== undefined && isTextLike(ctx, element, false);
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * The wire name of each field of a flattened model, its own and those of the models it extends, or `undefined` after
+ * reporting a field that cannot be a query parameter, on `source`. A name is the field's JSON name, which the runtime
+ * reads from the field's metadata.
+ */
+function flattenedFieldNames(ctx: CollectContext, model: Model, source: ModelProperty): string[] | undefined {
+  const name = getPythonName(ctx.program, model) ?? model.name;
+  const names: string[] = [];
+  let failed = false;
+  for (const prop of walkPropertiesInherited(model)) {
+    const reason = isHeader(ctx.program, prop)
+      ? "is a @header"
+      : isTextLike(ctx, prop.type)
+        ? undefined
+        : "is not a scalar, an enum, a literal or an array of those";
+    if (reason !== undefined) {
+      ctx.report("invalid-flatten", source, { model: name, reason: `its field "${prop.name}" ${reason}` });
+      failed = true;
+    }
+    names.push(resolveEncodedName(ctx.program, prop, "application/json"));
+  }
+  return failed ? undefined : names;
+}
+
+/**
+ * The placement of a query parameter whose type names a `@flatten` model: `QUERY_FLATTEN`, with the model's separator.
+ * `undefined` after reporting a form with no mapping.
+ */
+function flattenedPlacement(
+  ctx: CollectContext,
+  source: ModelProperty,
+  wireName: string,
+  explode: boolean,
+  found: Flattened,
+): Placement | undefined {
+  const unsupported = found.nested
+    ? "A @flatten model inside an array or a record"
+    : found.models.length > 1
+      ? "A union of more than one @flatten model"
+      : explode
+        ? "A query parameter of a @flatten model with explode"
+        : getEncode(ctx.program, source) !== undefined
+          ? "An @encode on a query parameter of a @flatten model"
+          : undefined;
+  if (unsupported !== undefined) {
+    ctx.report("unsupported-feature", source, { feature: unsupported });
+    return undefined;
+  }
+  const [{ model, separator }] = found.models;
+  const fieldNames = flattenedFieldNames(ctx, model, source);
+  if (fieldNames === undefined) return undefined;
+  return {
+    location: "QUERY_FLATTEN",
+    wireName,
+    separator,
+    fieldNames: fieldNames.map((field) => `${wireName}${separator}${field}`),
+  };
 }
 
 /**
  * Where a parameter goes: a path, query or header parameter by its HTTP name, the explicit `@body` or `@bodyRoot`, or
- * otherwise a property of the implicit JSON body. `undefined` after a `@cookie` parameter was reported.
+ * otherwise a property of the implicit JSON body. A query parameter whose type names a `@flatten` model is flattened.
+ * `undefined` after a `@cookie` parameter, or a `@flatten` model where it has no mapping, was reported.
  */
 function placementOf(ctx: CollectContext, http: HttpOperation, source: ModelProperty): Placement | undefined {
   const param = http.parameters.parameters.find((p) => p.param === source || p.param.name === source.name);
   if (param !== undefined) {
+    const found = flattenedIn(ctx.program, source.type);
+    const flattened = found.nested || found.models.length > 0;
+    if (flattened && (param.type === "path" || param.type === "header")) {
+      ctx.report("unsupported-feature", source, { feature: `A @flatten model as a @${param.type} parameter` });
+      return undefined;
+    }
     switch (param.type) {
       case "query":
+        if (flattened) return flattenedPlacement(ctx, source, param.name, param.explode, found);
         return { location: param.explode ? "QUERY_EXPLODE" : "QUERY", wireName: param.name };
       case "path":
         return { location: "PATH", wireName: param.name };
@@ -308,6 +430,8 @@ function convertClientMethod(
   }
   const { params, notes, sources, failed } = convertParams(ctx, op, HTTP_PARAMETER_DECORATORS);
   const wire: NonNullable<PyClientMethod["wire"]> = [];
+  // The wire name of each query parameter, and of each field of a flattened one.
+  const queryNames: { source: ModelProperty; wireName: string; fieldNames?: string[] }[] = [];
   let placed = !failed;
   const args: ArgDoc[] = [];
   params.forEach((param, i) => {
@@ -318,10 +442,26 @@ function convertClientMethod(
       placed = false;
       return;
     }
-    wire.push({ name: param.name, ...placement, ...(encoding === null ? {} : { encoding }) });
+    const { fieldNames, ...place } = placement;
+    if (place.location.startsWith("QUERY")) queryNames.push({ source, wireName: place.wireName, fieldNames });
+    wire.push({ name: param.name, ...place, ...(encoding === null ? {} : { encoding }) });
     const doc = docOf(ctx, source, source.node);
     if (doc !== undefined) args.push({ name: param.name, doc });
   });
+
+  // A field of a flattened parameter is a query parameter of its own, so its name must not be another's.
+  for (const { source, fieldNames } of queryNames) {
+    if (fieldNames === undefined) continue;
+    const others = queryNames.filter((other) => other.source !== source);
+    const taken = new Set(others.flatMap((other) => [other.wireName, ...(other.fieldNames ?? [])]));
+    for (const field of fieldNames.filter((field) => taken.has(field))) {
+      ctx.report("invalid-flatten", source, {
+        model: source.name,
+        reason: `its query parameter "${field}" is also another query parameter of the operation`,
+      });
+      placed = false;
+    }
+  }
 
   ctx.beginMember();
   const { returns, encoding, errors: opErrors } = responsesOf(ctx, http);

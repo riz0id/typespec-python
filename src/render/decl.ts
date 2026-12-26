@@ -483,7 +483,11 @@ function renderClientMethod(method: PyClientMethod, decl: PyClient, ctx: RenderC
         ...group("(", ")", [
           plain(atom(`${location}.${w.location}`)),
           plain(atom(pyString(w.wireName))),
-          ...(w.encoding === undefined ? [] : [plain(atom(pyString(w.encoding)))]),
+          // A separator is the fourth item, so a parameter with one names its encoding, or `None`.
+          ...(w.encoding === undefined && w.separator === undefined
+            ? []
+            : [plain(atom(w.encoding === undefined ? "None" : pyString(w.encoding)))]),
+          ...(w.separator === undefined ? [] : [plain(atom(pyString(w.separator)))]),
         ]),
         exploded: true,
       },

@@ -63,6 +63,12 @@ export const $lib = createTypeSpecLibrary({
         default: paramMessage`@python_str on "${"model"}" is invalid: ${"reason"}.`,
       },
     },
+    "invalid-flatten": {
+      severity: "error",
+      messages: {
+        default: paramMessage`@flatten on "${"model"}" is invalid: ${"reason"}.`,
+      },
+    },
     "lossy-mapping": {
       severity: "warning",
       messages: {
@@ -190,6 +196,9 @@ export const $lib = createTypeSpecLibrary({
     },
     pythonStr: {
       description: "Format string of a model's __str__, set with @python_str.",
+    },
+    flatten: {
+      description: "Separator between a query parameter's name and a field's, set with @flatten.",
     },
   },
 });

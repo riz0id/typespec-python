@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, it } from "node:test";
 import * as api from "../src/index.js";
-import { generatePython, getExternPython, getPythonName, outputFiles, renderModule } from "../src/index.js";
+import { generatePython, getExternPython, getFlatten, getPythonName, outputFiles, renderModule } from "../src/index.js";
 import { diagnosticCodes, emitPython, fixturesRoot, pythonTester, sharedRoot } from "./tester.js";
 
 /** Every file under `dir`, as paths relative to it with forward slashes. Bytecode caches are left out. */
@@ -169,6 +169,35 @@ model Plain { name: string }`,
   });
 });
 
+describe("getFlatten", () => {
+  it("reads the separator of a template, an instance, a copy and a bare @flatten", async () => {
+    const [result] = await emitPython().compileAndDiagnose({
+      "main.tsp": `namespace Pets;
+@flatten(":") model Interval<T> { gte?: T; lt?: T }
+@flatten model Bare { name?: string }
+model Copy is Interval<plainDate>;
+model Wide<T> is Interval<T>;
+model Plain { range?: Interval<int32> }`,
+    });
+    const pets = result.program.getGlobalNamespaceType().namespaces.get("Pets");
+    assert.ok(pets !== undefined);
+    const model = (name: string) => {
+      const found = pets.models.get(name);
+      assert.ok(found !== undefined, name);
+      return found;
+    };
+    const instance = model("Plain").properties.get("range")?.type;
+    assert.ok(instance?.kind === "Model");
+
+    assert.equal(getFlatten(result.program, model("Interval")), ":");
+    assert.equal(getFlatten(result.program, instance), ":");
+    assert.equal(getFlatten(result.program, model("Copy")), ":");
+    assert.equal(getFlatten(result.program, model("Wide")), ":");
+    assert.equal(getFlatten(result.program, model("Bare")), ".");
+    assert.equal(getFlatten(result.program, model("Plain")), undefined);
+  });
+});
+
 describe("the root entry point", () => {
   it("exports no $-prefixed name except the compiler hooks", () => {
     // The compiler binds each exported function whose name starts with `$` as a decorator (binder.js), so
@@ -178,6 +207,7 @@ describe("the root entry point", () => {
       .sort();
     assert.deepEqual(dollar, [
       "$extern_python",
+      "$flatten",
       "$lib",
       "$onEmit",
       "$python_dataclass",
@@ -214,6 +244,7 @@ describe("the root entry point", () => {
       "getPythonName",
       "getPythonEnumBase",
       "getExternPython",
+      "getFlatten",
       "isValidName",
       "capitalise",
       "firstInvalidSegment",

@@ -9,6 +9,7 @@ import {
 import type { Node } from "@typespec/compiler/ast";
 import {
   getExternPython,
+  getFlatten,
   getPythonDataclassFrozen,
   getPythonErrorOrder,
   getPythonStr,
@@ -549,6 +550,11 @@ export function convertModel(ctx: CollectContext, entry: Entry, model: Model): P
       const inheritedNames = new Set([...walkPropertiesInherited(base)].map((p) => p.name));
       decl.redeclares = [...model.properties.keys()].some((name) => inheritedNames.has(name));
     }
+  }
+  // A flattened field is named `<parameter><separator><field>`, which an empty separator would run together.
+  if (importsHttp(ctx.program) && getFlatten(ctx.program, model) === "") {
+    ctx.report("invalid-flatten", model, { model: entry.name, reason: "its separator is empty" });
+    return undefined;
   }
   // `@python_str` sets the class's `__str__` from its format. A template declaration's format is read from its syntax.
   const format = getPythonStr(ctx.program, model);

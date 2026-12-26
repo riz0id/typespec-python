@@ -231,10 +231,11 @@ export interface PyNewType {
 
 /**
  * Where an argument goes in an HTTP request: the name of a member of `typespec_python.http.Location`. `QUERY_EXPLODE`
- * is a query parameter whose list value repeats the parameter (`explode: true`). `BODY` is the whole body, and `FIELD`
+ * is a query parameter whose list value repeats the parameter (`explode: true`). `QUERY_FLATTEN` is a query parameter
+ * whose `@flatten` model value is written as one query parameter per field. `BODY` is the whole body, and `FIELD`
  * is one property of an object body.
  */
-export type PyLocation = "PATH" | "QUERY" | "QUERY_EXPLODE" | "HEADER" | "BODY" | "FIELD";
+export type PyLocation = "PATH" | "QUERY" | "QUERY_EXPLODE" | "QUERY_FLATTEN" | "HEADER" | "BODY" | "FIELD";
 
 /** One operation of an HTTP client: a method that sends its request through `AsyncServiceClient.call`. */
 export interface PyClientMethod extends PyMethod {
@@ -245,9 +246,16 @@ export interface PyClientMethod extends PyMethod {
   /**
    * The location and wire name of each parameter that does not take the default: a path parameter whose `{name}` is
    * its Python name, or a comma-joined query parameter of the same name. Only those parameters are listed, and it is
-   * absent when every parameter takes the default. A parameter with an `encoding` is listed too.
+   * absent when every parameter takes the default. A parameter with an `encoding` is listed too. A `QUERY_FLATTEN`
+   * parameter has a `separator`, which goes between its wire name and a field's.
    */
-  wire?: { name: string; location: PyLocation; wireName: string; encoding?: PyEncoding }[];
+  wire?: {
+    name: string;
+    location: PyLocation;
+    wireName: string;
+    encoding?: PyEncoding;
+    separator?: string;
+  }[];
   /**
    * Whether the return type is a class, which `call` takes as `type[T]`. Any other type (a union, a `Literal`, a
    * `type` alias, a new type) is passed as itself, and the result is cast to the return type.

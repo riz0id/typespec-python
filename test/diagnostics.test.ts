@@ -911,6 +911,66 @@ describe("HTTP clients", () => {
       expected: [],
     },
     {
+      name: "a @flatten model as a query parameter, alone and in a union, is mapped",
+      code: `${http} ${service} namespace Pets; @flatten model Interval<T> { gte?: T; lt?: T; } interface Api { @get list(@query date?: plainDate[] | Interval<plainDate>, @query age?: Interval<int64> | null): string; }`,
+      expected: [],
+    },
+    {
+      name: "a @flatten model inside an array has no one name to take",
+      code: `${http} ${service} namespace Pets; @flatten model Interval<T> { gte?: T; lt?: T; } interface Api { @get list(@query date?: Interval<plainDate>[]): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "two @flatten models in a union have no one separator",
+      code: `${http} ${service} namespace Pets; @flatten model Interval<T> { gte?: T; lt?: T; } @flatten(":") model Range { start?: string; } interface Api { @get list(@query date?: Interval<plainDate> | Range): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "an exploded query parameter is not flattened",
+      code: `${http} ${service} namespace Pets; @flatten model Interval<T> { gte?: T; lt?: T; } interface Api { @get list(@query(#{ explode: true }) date?: Interval<plainDate>): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "an @encode on a flattened parameter has no value to encode",
+      code: `${http} ${service} namespace Pets; @flatten model Interval<T> { gte?: T; lt?: T; } interface Api { @get list(@query @encode(string) age?: int32 | Interval<int32>): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "a @flatten model is not a header",
+      code: `${http} ${service} namespace Pets; @flatten model Interval<T> { gte?: T; lt?: T; } interface Api { @get list(@header date?: Interval<plainDate>): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "a @flatten model is not a path parameter",
+      code: `${http} ${service} namespace Pets; @flatten model Interval<T> { gte?: T; lt?: T; } interface Api { @get @route("/{date}") list(@path date: Interval<plainDate>): string; }`,
+      expected: ["unsupported-feature"],
+    },
+    {
+      name: "a field of a @flatten model that is a model is not text",
+      code: `${http} ${service} namespace Pets; model Inner { name: string; } @flatten model Filter { inner?: Inner; name?: string; } interface Api { @get list(@query filter?: Filter): string; }`,
+      expected: ["invalid-flatten"],
+    },
+    {
+      name: "a field of a @flatten model that is a @header is not a query parameter",
+      code: `${http} ${service} namespace Pets; @flatten model Filter { @header trace?: string; } interface Api { @get list(@query filter?: Filter): string; }`,
+      expected: ["invalid-flatten"],
+    },
+    {
+      name: "an empty separator is reported on the model, used or not",
+      code: `${http} ${service} namespace Pets; @flatten("") model Filter { name?: string; } interface Api { @get list(): string; }`,
+      expected: ["invalid-flatten"],
+    },
+    {
+      name: "a flattened field named as another query parameter",
+      code: `${http} ${service} namespace Pets; @flatten model Interval<T> { gte?: T; lt?: T; } interface Api { @get list(@query date?: Interval<plainDate>, @query("date.gte") date_gte?: plainDate): string; }`,
+      expected: ["invalid-flatten"],
+    },
+    {
+      name: "a @flatten model in a body is nested JSON",
+      code: `${http} ${service} namespace Pets; @flatten model Interval<T> { gte?: T; lt?: T; } model Pet { born?: Interval<plainDate>; } interface Api { @post add(@body pet: Pet): Interval<plainDate>; }`,
+      expected: [],
+    },
+    {
       name: "a multipart body is not supported",
       code: `${http} ${service} namespace Pets; interface Api { @post upload(@header contentType: "multipart/form-data", @multipartBody body: { name: HttpPart<string> }): void; }`,
       expected: ["unsupported-feature"],
@@ -997,6 +1057,11 @@ describe("HTTP clients", () => {
 
   it("an @encode has no meaning in a program without @typespec/http", async () => {
     const code = "namespace Pets; model Pet { @encode(string) weight: float64; }";
+    assert.deepEqual(await codesFor({ "main.tsp": code }), ["unsupported-decorator"]);
+  });
+
+  it("a @flatten has no meaning in a program without @typespec/http", async () => {
+    const code = "namespace Pets; @flatten model Filter { name?: string; }";
     assert.deepEqual(await codesFor({ "main.tsp": code }), ["unsupported-decorator"]);
   });
 
