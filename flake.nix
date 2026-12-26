@@ -16,6 +16,47 @@
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
+      # Only the files the build reads are in the source, so an edit to the flake or to the Python runtime does
+      # not rebuild the emitter.
+      emitterSrc = nixpkgs.lib.fileset.toSource {
+        root = ./.;
+        fileset = nixpkgs.lib.fileset.unions [
+          ./package.json
+          ./package-lock.json
+          ./tsconfig.json
+          ./lib
+          ./src
+          ./test
+        ];
+      };
+
+      # The emitter, `bin/tsp`: the TypeSpec compiler from the package's own dependencies, which loads the emitter
+      # from `lib/` and `dist/`.
+      emitterFor =
+        pkgs:
+        pkgs.buildNpmPackage {
+          pname = "typespec-python";
+          version = "0.1.0";
+          src = emitterSrc;
+
+          npmDepsHash = "sha256-cKBeQ9W6OJd8C3YX7Vfz+gLr+Dovibay7ukZR5F4CIE=";
+
+          buildPhase = ''
+            runHook preBuild
+            npx tsc -p .
+            runHook postBuild
+          '';
+
+          dontNpmPrune = true;
+
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+
+          postInstall = ''
+            makeWrapper ${pkgs.lib.getExe pkgs.nodejs} $out/bin/tsp \
+              --add-flags $out/lib/node_modules/typespec-python/node_modules/@typespec/compiler/cmd/tsp.js
+          '';
+        };
+
       # The runtime of generated HTTP clients, `python/`, as a package of the given Python package set. It needs
       # Python 3.13 or later. Its unit tests run as the package's check.
       runtimeFor =
@@ -52,6 +93,7 @@
       lib = { inherit runtimeFor; };
 
       packages = forAllSystems (pkgs: {
+        typespec-python = emitterFor pkgs;
         typespec-python-runtime = runtimeFor pkgs.python313Packages;
       });
 
