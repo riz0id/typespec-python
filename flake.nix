@@ -88,6 +88,28 @@
           pythonImportsCheck = [ "typespec_python.http" ];
         };
 
+      # The documentation. Its top level holds only directories, one per part of it:
+      #   readme/   - `README.md` rendered as `index.html`
+      #   runtime/  - the API reference of `typespec_python`, from its docstrings, by pdoc
+      docsFor =
+        pkgs:
+        pkgs.runCommand "typespec-python-docs"
+          {
+            nativeBuildInputs = [
+              pkgs.pandoc
+              (pkgs.python313.withPackages (ps: [
+                ps.httpx
+                ps.pdoc
+              ]))
+            ];
+          }
+          ''
+            mkdir -p $out/readme
+            pandoc --standalone --from gfm --metadata title=typespec-python ${./README.md} --output $out/readme/index.html
+
+            PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=${./python} pdoc --output-directory $out/runtime typespec_python
+          '';
+
       # The runtime as an overlay of a Python package set, so `packageOverrides` adds
       # `typespec-python-runtime` to that set, built from the set's own packages.
       pythonOverlay = final: _: {
@@ -104,6 +126,7 @@
       packages = forAllSystems (pkgs: {
         typespec-python = emitterFor pkgs;
         typespec-python-runtime = runtimeFor pkgs.python313Packages;
+        docs = docsFor pkgs;
       });
 
       devShells = forAllSystems (pkgs: {

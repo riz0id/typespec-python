@@ -12,6 +12,7 @@ from typing import Self
 import httpx
 
 from typespec_python.location import Location
+from typespec_python.ratelimit import RateLimiter
 from typespec_python.verbs import Verbs
 from typespec_python.wire import (
     decode,
@@ -60,8 +61,12 @@ class AsyncServiceClient(httpx.AsyncClient):
     The base class of every generated async HTTP client.
 
     Generated clients inherit this ``__init__``, so they are declared with ``init=False``. The keyword arguments are
-    those of :class:`httpx.AsyncClient`, with httpx's defaults.
+    those of :class:`httpx.AsyncClient`, with httpx's defaults, and ``rate_limiter``.
     """
+
+    #: The limiter that each request of :meth:`call` waits for, or ``None`` when
+    #: the requests are not rate limited.
+    rate_limiter: RateLimiter | None = None
 
     def __init__(
         self: Self,
@@ -74,6 +79,7 @@ class AsyncServiceClient(httpx.AsyncClient):
         follow_redirects: bool = False,
         verify: bool = True,
         trust_env: bool = True,
+        rate_limiter: RateLimiter | None = None,
     ) -> None:
         super().__init__(
             headers=headers,
@@ -85,6 +91,8 @@ class AsyncServiceClient(httpx.AsyncClient):
             verify=verify,
             trust_env=trust_env,
         )
+
+        self.rate_limiter: RateLimiter | None = rate_limiter
 
     def service_for(self: Self, url: str) -> type[AsyncServiceClient]:
         """
@@ -214,6 +222,9 @@ class AsyncServiceClient(httpx.AsyncClient):
         type, such as a union, a ``Literal``, an alias or a new type, is passed
         as itself, and the result is an ``object`` that the caller casts.
 
+        A client with a ``rate_limiter`` waits for it just before the request is
+        sent, so the request is signed after the wait.
+
         :param verb: The HTTP method.
         :param url: The URL, with a ``{name}`` placeholder for each path
             parameter.
@@ -299,6 +310,9 @@ class AsyncServiceClient(httpx.AsyncClient):
             content=content,
         )
 
+        if self.rate_limiter is not None:
+            await self.rate_limiter.acquire()
+
         response: httpx.Response = await self.send(
             request=request,
             auth=httpx.USE_CLIENT_DEFAULT if auth is None else self.auth_for(auth),
@@ -367,5 +381,5 @@ def request_note(response: httpx.Response) -> str:
     :param response: The error response.
     :returns: The note.
     """
-    request = response.request
-    return f"{request.method} {request.url} -> {response.status_code}"
+
+    return f"{response.request.method} {response.request.url} -> {response.status_code}"

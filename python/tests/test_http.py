@@ -13,6 +13,7 @@ import unittest
 import httpx
 
 from typespec_python.http import AsyncServiceClient, Location, within
+from typespec_python.ratelimit import RateLimit, RateLimiter
 from typespec_python.verbs import Verbs
 from typespec_python.wire import decode, decode_header, encode_json, encode_text
 
@@ -628,6 +629,89 @@ class TestHooks(unittest.IsolatedAsyncioTestCase):
             order = await c.post_order(Order(token_id="t"))
         self.assertEqual(json.loads(router.requests[0].content), {"tokenId": "t"})
         self.assertEqual(order, Order(token_id="t", order_type="GTC"))
+
+
+class Waits:
+    """A clock that stays at zero, and a sleep that records its delay and does not wait."""
+
+    def __init__(self) -> None:
+        self.slept: list[float] = []
+
+    def clock(self) -> float:
+        return 0.0
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+
+    def limiter(self, limit: int, seconds: float) -> RateLimiter:
+        return RateLimiter(
+            limits=[RateLimit(limit, per=datetime.timedelta(seconds=seconds))],
+            clock=self.clock,
+            sleep=self.sleep,
+        )
+
+
+class TestRateLimiting(unittest.IsolatedAsyncioTestCase):
+    async def test_a_client_has_no_limiter_unless_it_is_given_one(self) -> None:
+        recorder = Recorder(body=1)
+        async with client(recorder) as c:
+            self.assertIsNone(c.rate_limiter)
+            for _ in range(3):
+                await c.count()
+        self.assertEqual(len(recorder.requests), 3)
+        self.assertEqual([f.name for f in dataclasses.fields(Client)], ["api_url"])
+
+    async def test_requests_wait_for_the_limiter(self) -> None:
+        waits = Waits()
+        recorder = Recorder(body=1)
+        limiter = waits.limiter(2, 10)
+        async with Client(transport=mock(recorder), rate_limiter=limiter) as c:
+            for _ in range(3):
+                await c.count()
+        self.assertEqual(waits.slept, [10.0])
+        self.assertEqual(len(recorder.requests), 3)
+
+    async def test_a_limiter_can_be_assigned_after_construction(self) -> None:
+        waits = Waits()
+        recorder = Recorder(body=1)
+        async with client(recorder) as c:
+            c.rate_limiter = waits.limiter(1, 5)
+            await c.count()
+            await c.count()
+        self.assertEqual(waits.slept, [5.0])
+
+    async def test_a_request_is_signed_after_the_wait(self) -> None:
+        waits = Waits()
+        waited: list[int] = []
+
+        class Sign(httpx.Auth):
+            def auth_flow(
+                self, request: httpx.Request
+            ) -> typing.Generator[httpx.Request, httpx.Response]:
+                waited.append(len(waits.slept))
+                yield request
+
+        recorder = Recorder(body=1)
+        async with client(recorder) as c:
+            c.auth = Sign()
+            c.rate_limiter = waits.limiter(1, 5)
+            await c.count()
+            await c.count()
+        self.assertEqual(waited, [0, 1])
+
+    async def test_the_services_of_a_combined_client_share_the_limiter(self) -> None:
+        waits = Waits()
+        router = Router(
+            {
+                "api.example.com": (200, 1, {}),
+                "other.example.com": (200, {"tokenId": "t"}, {}),
+            }
+        )
+        limiter = waits.limiter(1, 10)
+        async with Combined(transport=mock(router), rate_limiter=limiter) as c:
+            await c.count()
+            await c.get_order("1")
+        self.assertEqual(waits.slept, [10.0])
 
 
 class TestDecode(unittest.TestCase):

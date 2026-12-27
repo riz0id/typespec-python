@@ -66,7 +66,7 @@ pip install ./python
 
 The flake also builds it: `nix build .#typespec-python-runtime` for Python 3.13, or `typespec-python.lib.runtimeFor pkgs.python315Packages` from another flake for another Python.
 
-The client's name is its interface's Python name, so name it with `@python_name`, as in `@python_name("AsyncDataClient") interface DataApi`. Its URL field (`data_url` for `AsyncDataClient`) defaults to the service's `@server` URL. The constructor takes only these keyword arguments of `httpx.AsyncClient`: `headers`, `timeout`, `transport`, `base_url`, `auth`, `follow_redirects`, `verify` and `trust_env`. It does not take the URL field, so assign it after construction:
+The client's name is its interface's Python name, so name it with `@python_name`, as in `@python_name("AsyncDataClient") interface DataApi`. Its URL field (`data_url` for `AsyncDataClient`) defaults to the service's `@server` URL. The constructor takes only these keyword arguments of `httpx.AsyncClient`: `headers`, `timeout`, `transport`, `base_url`, `auth`, `follow_redirects`, `verify` and `trust_env`. It also takes `rate_limiter`, described below. It does not take the URL field, so assign it after construction:
 
 ```python
 client = AsyncDataClient(timeout=10)
@@ -74,6 +74,19 @@ client.data_url = "https://data.example.com"
 ```
 
 - **Authentication:** an operation's `@useAuth` scheme is passed to the runtime by name, and a subclass's `auth_for` supplies its `httpx.Auth`. Only that operation's requests carry the credentials.
+- **Rate limiting:** a client with a `rate_limiter` waits for it before each request that an operation sends, so a loop over pages stays within the service's limits. It is a `typespec_python.ratelimit.RateLimiter`, given to the constructor or assigned later, and a client without one is not delayed:
+
+  ```python
+  client = AsyncDataClient(
+      rate_limiter=RateLimites(
+        limits=[
+          RateLimit(150, per=datetime.timedelta(seconds=10)),
+        ]
+      ),
+  )
+  ```
+
+  Every limit of the limiter holds at once. A class that combines several clients has the one limiter for all its services, and a request sent without an operation, such as `client.get(...)`, does not wait.
 - **Wire names:** `@encodedName("application/json", ...)` and `@header` on a model property are kept in the field's metadata, so a camelCase JSON name or a response header round-trips.
 - **Encodings:** `@encode` on a model property, an operation parameter or a scalar says how a value is written when it is not written the default way. The Python type stays the value's own, and the runtime converts it:
   - `@encode(string)` on a number or boolean writes it as text, such as `"12.5"`. A value the service sends as a plain number or boolean is still read.
@@ -203,7 +216,7 @@ The root's exports follow semver from 1.0. Module paths, and the collector and a
 
 ### Errors
 
-- `invalid-python-name`: A name is not a valid Python identifier, is a hard keyword, would shadow a standard-library module the output imports, or is an HTTP client method that would replace its URL field, a member of `AsyncServiceClient` (`call`, `auth_for`, `service_for`, `decode_error`, `decode_error_as`) or a public member of `httpx.AsyncClient` (such as `get`, `delete`, `send`, `aclose` or `timeout`). Rename it with `@python_name`.
+- `invalid-python-name`: A name is not a valid Python identifier, is a hard keyword, would shadow a standard-library module the output imports, or is an HTTP client method that would replace its URL field, a member of `AsyncServiceClient` (`call`, `auth_for`, `rate_limiter`, `service_for`, `decode_error`, `decode_error_as`) or a public member of `httpx.AsyncClient` (such as `get`, `delete`, `send`, `aclose` or `timeout`). Rename it with `@python_name`.
 - `invalid-enum-value`: An enum member's value does not suit its `@python_enum` base: a `StrEnum` member needs a string value, an `IntEnum` member needs an integer value if it has one, and a `Flag` or `IntFlag` member needs a non-negative integer value if it has one. A member with no value becomes `enum.auto()` for `IntEnum`, `Flag` and `IntFlag`.
 - `name-clash`: Two generated names are the same in one module, or two properties of a model with different origins share a name. Rename one with `@python_name`.
 - `invalid-flatten`: A `@flatten` model cannot be written as query parameters: its separator is empty, a field is a `@header` or is not a scalar, an enum, a literal or an array of those, or the name a field is written under, such as `date.gte`, is also another query parameter of the operation.

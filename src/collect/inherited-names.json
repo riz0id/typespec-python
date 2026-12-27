@@ -4,6 +4,7 @@
   "decode_error_as",
   "call",
   "auth_for",
+  "rate_limiter",
   "aclose",
   "auth",
   "base_url",
