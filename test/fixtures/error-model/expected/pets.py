@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import dataclasses
+import typing
 
 __all__ = [
     "Abort",
@@ -24,10 +25,10 @@ __all__ = [
 class Exception(builtins.Exception):
     message: str
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -38,10 +39,10 @@ class Lost(builtins.Exception):
     id: str
     where: str
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -53,10 +54,10 @@ class NotFound(builtins.Exception):
     id: str
     token: str | None = dataclasses.field(default=None, repr=False)
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -69,10 +70,10 @@ class Pet:
 class Problem[T](builtins.Exception):
     detail: T
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -82,10 +83,10 @@ class Timeout(builtins.Exception):
 
     retry: Abort | None = None
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -96,16 +97,16 @@ class Unavailable(builtins.Exception):
     #: TypeSpec int32: the range is not enforced.
     retryAfter: int
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.retryAfter < 0:
             raise builtins.ValueError(
                 f"retryAfter must be at least 0, got {self.retryAfter!r}"
             )
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -121,7 +122,7 @@ class Expired(Unavailable):
     #: TypeSpec int32: the range is not enforced.
     retryAfter: int
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.retryAfter < 10:
             raise builtins.ValueError(
                 f"retryAfter must be at least 10, got {self.retryAfter!r}"
@@ -134,7 +135,7 @@ class Late(Unavailable):
 
     reason: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.retryAfter < 0:
             raise builtins.ValueError(
                 f"retryAfter must be at least 0, got {self.retryAfter!r}"
@@ -150,10 +151,10 @@ class Missing(builtins.Exception, Pet):
     __eq__ = builtins.object.__eq__
     __hash__ = builtins.object.__hash__
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 

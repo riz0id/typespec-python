@@ -27,6 +27,7 @@ import { docWithNotes } from "./ast.js";
 import { checkMember } from "./checks.js";
 import { isEmitted, type CollectContext, type Entry } from "./context.js";
 import { docOf, operationDocOf, type ArgDoc } from "./docs.js";
+import { opExamplesOf } from "./examples.js";
 import { convertParams, OPERATION_DECORATORS } from "./interface.js";
 import { valueLevelName } from "./naming.js";
 import { declaredType, elementOf, isArrayOf, toPyType, unionOf } from "./type-expr.js";
@@ -118,9 +119,13 @@ function runtimeDeclaration(program: Program, name: string): Model | Enum | unde
 /** The `@typespec/http` decorators an HTTP client reads on its interface: its route prefix and its auth. */
 export const HTTP_INTERFACE_DECORATORS: readonly string[] = ["route", "useAuth"];
 
-/** The `@typespec/http` decorators an HTTP client reads on an operation: its route, its verb and its auth. */
+/**
+ * The decorators an HTTP client reads on an operation: the `@typespec/http` ones for its route, its verb and its auth,
+ * and `@opExample`, which is a test of the method.
+ */
 const HTTP_OPERATION_DECORATORS: readonly string[] = [
   ...OPERATION_DECORATORS,
+  "opExample",
   "useAuth",
   "route",
   "sharedRoute",
@@ -476,6 +481,7 @@ function convertClientMethod(
   const overrides = wire.filter((w) => !isDefaultPlacement(w.name, path, w));
   const source = docSource(ctx, op);
   const route = `\`\`${verb} ${path}\`\``;
+  const examples = opExamplesOf(ctx, http, params, sources);
   return {
     name,
     params,
@@ -487,6 +493,7 @@ function convertClientMethod(
     classReturn: false,
     ...(auth === null ? {} : { auth }),
     ...(encoding === undefined ? {} : { encoding }),
+    ...(examples.length === 0 ? {} : { examples }),
     doc: docWithNotes(
       operationDocOf(ctx, source, source.node, { route, args, raises: errorName(ctx, opErrors) }),
       notes,

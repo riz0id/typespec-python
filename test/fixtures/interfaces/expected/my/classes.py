@@ -10,18 +10,18 @@ __all__ = [
 
 
 class Nullary(typing.Protocol):
-    def nullary(self) -> str: ...
+    def nullary(self: typing.Self) -> str: ...
 
 
 class ReadWrite[T](typing.Protocol):
-    def read(self, id: str, *, limit: int | None = None) -> T:
+    def read(self: typing.Self, id: str, *, limit: int | None = None) -> T:
         """limit: TypeSpec int32: the range is not enforced."""
 
-    def write(self, value: T) -> None: ...
+    def write(self: typing.Self, value: T) -> None: ...
 
 
 class Semigroup[A](typing.Protocol):
     """The 'Semigroup' interface."""
 
-    def join(self, x: A, y: A) -> A:
+    def join(self: typing.Self, x: A, y: A) -> A:
         """The join operation on A."""

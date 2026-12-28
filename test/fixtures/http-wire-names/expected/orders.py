@@ -38,10 +38,10 @@ class OrderError(builtins.Exception):
         default=None, metadata={"header": "Retry-After"}
     )
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -51,7 +51,9 @@ class AsyncOrdersClient(typespec_python.http.AsyncServiceClient):
     orders_url: str = "https://orders.example.com"
 
     @typing.override
-    def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
+    def service_for(
+        self: typing.Self, url: str
+    ) -> type[typespec_python.http.AsyncServiceClient]:
         return (
             AsyncOrdersClient
             if typespec_python.http.within(url, self.orders_url)
@@ -65,7 +67,7 @@ class AsyncOrdersClient(typespec_python.http.AsyncServiceClient):
             OrderError, response
         )
 
-    async def post_order(self, order: Order) -> Order:
+    async def post_order(self: typing.Self, order: Order) -> Order:
         """``POST /order``"""
         return await self.call(
             typespec_python.verbs.Verbs.POST,
@@ -76,7 +78,9 @@ class AsyncOrdersClient(typespec_python.http.AsyncServiceClient):
             {"order": (typespec_python.http.Location.BODY, "order")},
         )
 
-    async def get_orders(self, *, token_id: str | None = None) -> list[Order]:
+    async def get_orders(
+        self: typing.Self, *, token_id: str | None = None
+    ) -> list[Order]:
         """``GET /orders``"""
         return await self.call(
             typespec_python.verbs.Verbs.GET,
@@ -87,7 +91,9 @@ class AsyncOrdersClient(typespec_python.http.AsyncServiceClient):
             {"token_id": (typespec_python.http.Location.QUERY, "tokenId")},
         )
 
-    async def search_orders(self, *, makers: list[str] | None = None) -> list[Order]:
+    async def search_orders(
+        self: typing.Self, *, makers: list[str] | None = None
+    ) -> list[Order]:
         """Its wire entry is too long for one line, so it wraps.
 
         ``GET /orders/search``

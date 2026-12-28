@@ -1035,6 +1035,61 @@ describe("HTTP clients", () => {
       code: "@service namespace Pets; interface Api { list(): string; }",
       expected: [],
     },
+    {
+      name: "an @opExample of a client operation is a test",
+      code: `${http} ${service} namespace Pets; model Pet { name: string; } interface Api { @opExample(#{ parameters: #{ id: "a" }, returnType: #{ name: "Rex" } }) @get @route("/{id}") get_pet(@path id: string): Pet; }`,
+      expected: [],
+    },
+    {
+      name: "an @opExample that leaves out a required parameter is skipped",
+      code: `${http} ${service} namespace Pets; model Pet { name: string; } interface Api { @opExample(#{ returnType: #{ name: "Rex" } }) @get @route("/{id}") get_pet(@path id: string): Pet; }`,
+      expected: ["unsupported-decorator"],
+    },
+    {
+      name: "an @opExample whose return value is the @error model is skipped",
+      code: `${http} ${service} namespace Pets; model Pet { name: string; } @error model Oops { message: string; } interface Api { @opExample(#{ returnType: #{ message: "no" } }) @get list(): Pet | Oops; }`,
+      expected: ["unsupported-decorator"],
+    },
+    {
+      name: "an @opExample of a response with a status code and a body is skipped",
+      code: `${http} ${service} namespace Pets; model Pet { name: string; } interface Api { @opExample(#{ returnType: #{ _: 200, body: #{ name: "Rex" } } }) @get list(): { @statusCode _: 200; @body body: Pet }; }`,
+      expected: ["unsupported-decorator"],
+    },
+    {
+      name: "an @opExample with a date, which has no Python form, is skipped",
+      code: `${http} ${service} namespace Pets; model Pet { born: utcDateTime; } interface Api { @opExample(#{ returnType: #{ born: utcDateTime.fromISO("2026-12-01T00:00:00Z") } }) @get list(): Pet; }`,
+      expected: ["unsupported-decorator"],
+    },
+    {
+      name: "an @opExample with an object typed by a union is skipped",
+      code: `${http} ${service} namespace Pets; model Cat { name: string; } model Dog { name: string; } model Home { pet: Cat | Dog; } interface Api { @opExample(#{ returnType: #{ pet: #{ name: "Rex" } } }) @get list(): Home; }`,
+      expected: ["unsupported-decorator"],
+    },
+    {
+      name: "an @opExample on an interface that is not a client has no test",
+      code: '@service namespace Pets; interface Api { @opExample(#{ returnType: "Rex" }) list(): string; }',
+      expected: ["unsupported-decorator"],
+    },
+    {
+      name: "a test module that is also a generated module",
+      code: `${http} ${service} namespace Pets { model Pet { name: string; } interface Api { @opExample(#{ returnType: #{ name: "Rex" } }) @get list(): Pet; } } namespace Test_Pets { model Tag { name: string; } }`,
+      expected: ["test-module-conflict"],
+    },
+    {
+      name: "a test module that is also a package of generated modules",
+      code: `${http} ${service} namespace Pets { model Pet { name: string; } interface Api { @opExample(#{ returnType: #{ name: "Rex" } }) @get list(): Pet; } } namespace Test_Pets.Tags { model Tag { name: string; } }`,
+      expected: ["test-module-conflict"],
+    },
+    {
+      name: "a module named like a test module without any @opExample",
+      code: `${http} ${service} namespace Pets { model Pet { name: string; } interface Api { @get list(): Pet; } } namespace Test_Pets { model Tag { name: string; } }`,
+      expected: [],
+    },
+    {
+      name: "@extern_python in a test module",
+      code: `${http} ${service} namespace Pets; @extern_python("test_pets.Tag") model Tag {} model Pet { name: string; } interface Api { @opExample(#{ returnType: #{ name: "Rex" } }) @get list(): Pet; }`,
+      expected: ["invalid-extern-python"],
+    },
   ];
   it("names a client's URL field from its class name, and never httpx's base_url", () => {
     assert.equal(urlFieldName("AsyncDataClient"), "data_url");

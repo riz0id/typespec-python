@@ -6,7 +6,9 @@ import { isEmitted, type CollectContext, type DiagnosticSink } from "./collect/c
 import { collectProgram } from "./collect/index.js";
 import type { PyModule } from "./ir.js";
 import type { PythonEmitterOptions } from "./lib.js";
+import { testModuleName } from "./names.js";
 import { renderModule } from "./render/module.js";
+import { renderTestModule } from "./render/test.js";
 
 /** The Python generated for a program, held in memory. */
 export interface PythonOutput {
@@ -76,14 +78,17 @@ export function generatePython(
 }
 
 /**
- * The files of a generated output: one per module, then the `__init__.py` of every package, which is empty.
- * Paths are relative to the output directory.
+ * The files of a generated output: one per module, with the module's test module after it when a client of the
+ * module has an `@opExample`, then the `__init__.py` of every package, which is empty. Paths are relative to the
+ * output directory.
  */
 export function outputFiles(output: PythonOutput): OutputFile[] {
   const files: OutputFile[] = [];
   const packages = new Set<string>();
   for (const mod of output.modules) {
     files.push({ path: modulePath(mod.name), content: renderModule(mod) });
+    const tests = renderTestModule(mod);
+    if (tests !== undefined) files.push({ path: modulePath(testModuleName(mod.name)), content: tests });
     for (const init of packageInitPaths(mod.name)) packages.add(init);
   }
   for (const init of packages) files.push({ path: init, content: "" });

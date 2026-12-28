@@ -1,4 +1,4 @@
-import type { PyDecl, PyDefault, PyType, PyTypeParam } from "./ir.js";
+import type { PyClient, PyDecl, PyDefault, PyType, PyTypeParam } from "./ir.js";
 
 /** A named type, `con`, found inside a type annotation. */
 type ConNode = Extract<PyType, { kind: "con" }>;
@@ -27,13 +27,18 @@ export function defaultNodes(value: PyDefault): PyDefault[] {
  * The types a default names: an enum that a member is written through, the class an object is a call of, and the new
  * type a scalar's value is a call of. They are named on import, so the module of each is needed.
  */
-function defaultTypes(value: PyDefault | undefined): PyType[] {
+export function defaultTypes(value: PyDefault | undefined): PyType[] {
   if (value === undefined) return [];
   return defaultNodes(value).flatMap((node) => {
     if (node.kind === "member") return [node.enum];
     if (node.kind === "object" || node.kind === "call") return [node.type];
     return [];
   });
+}
+
+/** Whether a declaration is a client with an example on one of its methods, which the module's test module tests. */
+export function hasExamples(decl: PyDecl): decl is PyClient {
+  return decl.kind === "client" && decl.methods.some((method) => method.examples !== undefined);
 }
 
 /** The types that type parameters name: their bounds and their defaults. */

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import dataclasses
+import typing
 
 __all__ = [
     "Animal",
@@ -19,7 +20,7 @@ class Animal:
     age: int
     name: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.age < 0:
             raise builtins.ValueError(f"age must be at least 0, got {self.age!r}")
 
@@ -33,10 +34,10 @@ class Pair[T]:
 class Problem(builtins.Exception):
     reason: str
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -48,7 +49,7 @@ class Dog(Animal):
     age: int
     breed: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.age < 1:
             raise builtins.ValueError(f"age must be at least 1, got {self.age!r}")
 

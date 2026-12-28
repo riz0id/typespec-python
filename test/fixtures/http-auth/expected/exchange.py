@@ -26,14 +26,16 @@ class AsyncExchangeClient(typespec_python.http.AsyncServiceClient):
     exchange_url: str = "https://api.exchange.example.com"
 
     @typing.override
-    def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
+    def service_for(
+        self: typing.Self, url: str
+    ) -> type[typespec_python.http.AsyncServiceClient]:
         return (
             AsyncExchangeClient
             if typespec_python.http.within(url, self.exchange_url)
             else super().service_for(url)
         )
 
-    async def get_time(self) -> int:
+    async def get_time(self: typing.Self) -> int:
         """The server's clock, which needs no signature.
 
         ``GET /v1/time``
@@ -48,7 +50,7 @@ class AsyncExchangeClient(typespec_python.http.AsyncServiceClient):
             locals(),
         )
 
-    async def get_order(self, id: str) -> Order:
+    async def get_order(self: typing.Self, id: str) -> Order:
         """``GET /v1/orders/{id}``"""
         return await self.call(
             typespec_python.verbs.Verbs.GET,
@@ -59,7 +61,7 @@ class AsyncExchangeClient(typespec_python.http.AsyncServiceClient):
             auth="SignatureAuth",
         )
 
-    async def post_order(self, order: Order) -> Order:
+    async def post_order(self: typing.Self, order: Order) -> Order:
         """``POST /v1/orders``"""
         return await self.call(
             typespec_python.verbs.Verbs.POST,
@@ -71,7 +73,7 @@ class AsyncExchangeClient(typespec_python.http.AsyncServiceClient):
             auth="SignatureAuth",
         )
 
-    async def get_account(self) -> str:
+    async def get_account(self: typing.Self) -> str:
         """A bearer token, for the account endpoints.
 
         ``GET /v1/account``

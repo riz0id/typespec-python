@@ -1,4 +1,6 @@
 import { isEmitted, type CollectContext, type Entry } from "../collect/context.js";
+import { testModuleName } from "../names.js";
+import { hasExamples } from "../walk.js";
 
 /**
  * Report each cycle among generated modules. Python's `import` cannot load two modules that import
@@ -66,14 +68,21 @@ function externClash(module: string, generated: ReadonlyMap<string, Entry>): str
 
 /**
  * A module name is a file or a package, never both. A generated module that has generated submodules
- * must be a package, so it cannot also be a file (`module-conflict`). An extern declaration is checked
- * the same way against the generated modules (`invalid-extern-python`). Only modules that are emitted
- * count, so a declaration that failed to convert does not clash with anything.
+ * must be a package, so it cannot also be a file (`module-conflict`). The test module of a module whose
+ * client has an `@opExample` is a file too, so it cannot be a generated module or a package of them
+ * (`test-module-conflict`). An extern declaration is checked the same way against the generated modules
+ * and their test modules (`invalid-extern-python`). Only modules that are emitted count, so a declaration
+ * that failed to convert does not clash with anything.
  */
 export function checkModuleConflicts(ctx: CollectContext): void {
   const generated = new Map<string, Entry>();
+  // Each test module, with the first client it tests.
+  const tests = new Map<string, Entry>();
   for (const entry of ctx.entries) {
-    if (isEmitted(entry) && !generated.has(entry.module)) generated.set(entry.module, entry);
+    if (!isEmitted(entry)) continue;
+    if (!generated.has(entry.module)) generated.set(entry.module, entry);
+    const test = testModuleName(entry.module);
+    if (entry.decls.some(hasExamples) && !tests.has(test)) tests.set(test, entry);
   }
 
   for (const [module, entry] of generated) {
@@ -81,9 +90,16 @@ export function checkModuleConflicts(ctx: CollectContext): void {
     if (child !== undefined) ctx.report("module-conflict", entry.node, { module, child });
   }
 
+  for (const [test, entry] of tests) {
+    if (generated.has(test) || [...generated.keys()].some((m) => m.startsWith(`${test}.`))) {
+      ctx.report("test-module-conflict", entry.node, { module: entry.module, test });
+    }
+  }
+
+  const written = new Map([...generated, ...tests]);
   for (const entry of ctx.entries) {
     if (!entry.extern) continue;
-    const reason = externClash(entry.module, generated);
+    const reason = externClash(entry.module, written);
     if (reason !== undefined) {
       ctx.report("invalid-extern-python", entry.node, { path: `${entry.module}.${entry.name}`, reason });
     }

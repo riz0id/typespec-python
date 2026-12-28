@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Check the Python runtime in python/ and every golden Python tree: ty, ruff lint and format, and an
-# import of every module. The runtime's unit tests run too. Each fixture's expected/ directory is the
-# working directory, so generated modules can import each other by their dotted names. The runtime is
-# on the path of every fixture, since a generated HTTP client imports `typespec_python.http`.
+# import of every module. The runtime's unit tests run too, and so do the generated tests of a fixture
+# that has them. Each fixture's expected/ directory is the working directory, so generated modules can
+# import each other by their dotted names. The runtime is on the path of every fixture, since a
+# generated HTTP client imports `typespec_python.http`.
 set -euo pipefail
 
 # Keep bytecode out of the golden trees; the goldens are compared file by file.
@@ -47,6 +48,10 @@ for dir in "$root"/test/fixtures/*/; do
     ruff check --no-cache . || exit 1
     ruff format --no-cache --check . || exit 1
     python3 "$root/scripts/import_all.py" || exit 1
+    # A fixture with an `@opExample` has a test module, whose tests call the generated client.
+    if [ -n "$(find . -name 'test_*.py')" ]; then
+      python3 -m unittest discover || exit 1
+    fi
   ) || status=1
 done
 

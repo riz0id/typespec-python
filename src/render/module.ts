@@ -1,7 +1,7 @@
 import type { PyField, PyModule } from "../ir.js";
 import { IMPORTED_STDLIB_MODULES } from "../names.js";
 import { defaultNodes, referencedModules } from "../walk.js";
-import { hasChecks, isRootError, pyString, renderDecl } from "./decl.js";
+import { hasChecks, hasMethods, isRootError, pyString, renderDecl } from "./decl.js";
 
 /** The modules a module imports, each list sorted. */
 interface Imports {
@@ -13,8 +13,9 @@ interface Imports {
 
 /**
  * The imports of a module. Standard-library modules are those its annotations name, plus the ones its
- * declarations use directly (`dataclasses` for a dataclass, `builtins` for a dataclass that checks a bound or
- * is an `@error`, `enum` for an enum, `typing` for a protocol, a new type or an HTTP client, and `dataclasses` for a client). Generated modules are the others its annotations name: a
+ * declarations use directly: `dataclasses` for a dataclass or a client, `builtins` for a dataclass that checks a
+ * bound or is an `@error`, `enum` for an enum, and `typing` for a protocol, a new type, an HTTP client or a dataclass
+ * with a method, whose `self` is `typing.Self`. Generated modules are the others its annotations name: a
  * reference to a declaration in another generated module is written with its full dotted path, so the
  * import binds the top package.
  */
@@ -33,8 +34,8 @@ function importsOf(mod: PyModule): Imports {
       const hasDecimalDefault = (f: PyField) =>
         f.default !== undefined && defaultNodes(f.default).some((node) => node.kind === "decimal");
       if (decl.fields.some((f) => !f.inherited && hasDecimalDefault(f))) stdlib.add("decimal");
-      // A class variable is annotated `typing.ClassVar`.
-      if (decl.fields.some((f) => f.classVar)) stdlib.add("typing");
+      // A class variable is annotated `typing.ClassVar`, and the `self` of a method is `typing.Self`.
+      if (decl.fields.some((f) => f.classVar) || hasMethods(decl)) stdlib.add("typing");
     }
     if (decl.kind === "enum") stdlib.add("enum");
     if (decl.kind === "protocol" || decl.kind === "newtype") stdlib.add("typing");

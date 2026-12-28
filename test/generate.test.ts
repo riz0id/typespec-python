@@ -226,6 +226,7 @@ describe("the root entry point", () => {
       "modulePath",
       "packageInitPaths",
       "renderModule",
+      "renderTestModule",
       "renderDecl",
       "renderType",
       "pyString",

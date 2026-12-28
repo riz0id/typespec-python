@@ -75,6 +75,15 @@ export function firstInvalidSegment(segments: readonly string[]): string | undef
   return segments.find((s) => !isValidName(s));
 }
 
+/**
+ * The module that the tests of a module's clients are written to, in the same package: `pets.dogs` has
+ * `pets.test_dogs`. `unittest` finds a module by the `test` at the start of its name.
+ */
+export function testModuleName(module: string): string {
+  const parts = module.split(".");
+  return [...parts.slice(0, -1), `test_${parts[parts.length - 1]}`].join(".");
+}
+
 /** Capitalise the first letter, copying the rest exactly. `dog` becomes `Dog`. */
 export function capitalise(name: string): string {
   return name.length === 0 ? name : name[0].toUpperCase() + name.slice(1);

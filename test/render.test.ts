@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { unionOf } from "../src/collect/type-expr.js";
-import type { PyDataclass, PyLiteralValue, PyModule, PyType } from "../src/ir.js";
+import type { PyDataclass, PyExample, PyLiteralValue, PyModule, PyType } from "../src/ir.js";
 import { pyString } from "../src/render/decl.js";
 import { renderModule } from "../src/render/module.js";
+import { renderTestModule } from "../src/render/test.js";
 
 type Con = Extract<PyType, { kind: "con" }>;
 const builtin = (name: string): Con => ({ kind: "con", name, args: [] });
@@ -108,9 +109,65 @@ class Vector2:
         },
       ],
     };
-    assert.match(
-      renderModule(mod),
-      /def get\(self, id: str, \*, limit: int \| None = None, offset: int\) -> None: \.\.\.\n/,
+    // The signature is too long for one line, so its parameters take a line of their own.
+    assert.ok(
+      renderModule(mod).includes(
+        "    def get(\n" +
+          "        self: typing.Self, id: str, *, limit: int | None = None, offset: int\n" +
+          "    ) -> None: ...\n",
+      ),
+    );
+  });
+
+  it("lays out a protocol method as its length needs, with the `...` after the signature", () => {
+    const long = "a".repeat(38);
+    const protocol = (methods: Extract<PyModule["decls"][number], { kind: "protocol" }>["methods"]): PyModule => ({
+      name: "pets",
+      decls: [{ kind: "protocol", name: "Fetch", params: [], bases: [], exported: true, methods }],
+    });
+    const text = renderModule(
+      protocol([
+        { name: "ping", params: [], returns: { kind: "none" } },
+        // 88 columns with its `...`, which is the longest line that is kept.
+        {
+          name: `a${long}`,
+          params: [{ name: "id", type: builtin("str"), optional: false }],
+          returns: { kind: "none" },
+        },
+        // 89 columns, so it wraps.
+        {
+          name: `ab${long}`,
+          params: [{ name: "id", type: builtin("str"), optional: false }],
+          returns: { kind: "none" },
+        },
+        // Its parameters do not fit on one line either, so each takes a line.
+        {
+          name: "find",
+          params: [
+            { name: long, type: builtin("str"), optional: false },
+            { name: `b${long}`, type: builtin("str"), optional: false },
+          ],
+          returns: { kind: "none" },
+        },
+        // A signature with only `self` that does not fit ends it with a comma.
+        { name: `c${long}${long}`, params: [], returns: { kind: "none" } },
+        { name: "documented", params: [], returns: { kind: "none" }, doc: ["Its body is the docstring."] },
+      ]),
+    );
+    assert.match(text, /^import typing$/m);
+    assert.ok(text.includes("    def ping(self: typing.Self) -> None: ...\n"));
+    const kept = `    def a${long}(self: typing.Self, id: str) -> None: ...`;
+    assert.equal(kept.length, 88);
+    assert.ok(text.includes(`${kept}\n`));
+    assert.ok(text.includes(`    def ab${long}(\n        self: typing.Self, id: str\n    ) -> None: ...\n`));
+    assert.ok(
+      text.includes(
+        `    def find(\n        self: typing.Self,\n        ${long}: str,\n        b${long}: str,\n    ) -> None: ...\n`,
+      ),
+    );
+    assert.ok(text.includes(`    def c${long}${long}(\n        self: typing.Self,\n    ) -> None: ...\n`));
+    assert.ok(
+      text.includes('    def documented(self: typing.Self) -> None:\n        """Its body is the docstring."""\n'),
     );
   });
 
@@ -194,8 +251,43 @@ describe("constraints and secret fields", () => {
     );
     assert.match(
       text,
-      / {4}def __post_init__\(self\) -> None:\n {8}if self\.x <= 0:\n {12}raise builtins\.ValueError\(f"x must be greater than 0, got \{self\.x!r\}"\)\n/,
+      / {4}def __post_init__\(self: typing\.Self\) -> None:\n {8}if self\.x <= 0:\n {12}raise builtins\.ValueError\(f"x must be greater than 0, got \{self\.x!r\}"\)\n/,
     );
+  });
+
+  it("imports typing for the self of a method, and not for a dataclass without one", () => {
+    const imports = (text: string): string => text.slice(0, text.indexOf("\n\n__all__"));
+    const checked = renderModule(
+      dataclassOf([
+        {
+          name: "x",
+          type: builtin("int"),
+          optional: false,
+          checks: [{ subject: "value", side: "min", exclusive: true, value: "0", decimal: false }],
+        },
+      ]),
+    );
+    assert.equal(
+      imports(checked),
+      "from __future__ import annotations\n\nimport builtins\nimport dataclasses\nimport typing",
+    );
+    const plain = renderModule(dataclassOf([{ name: "x", type: builtin("int"), optional: false }]));
+    assert.equal(imports(plain), "from __future__ import annotations\n\nimport dataclasses");
+
+    const base: PyDataclass = { kind: "dataclass", name: "Cat", params: [], exported: true, fields: [] };
+    const withMethod: PyDataclass[] = [
+      // A redeclared field replaces the base's `__post_init__`, an error root has `__str__` and `__reduce__`, and a
+      // `@python_str` format has `__str__`.
+      { ...base, redeclares: true },
+      { ...base, exception: true, errorRoot: true },
+      { ...base, str: [{ text: "a cat" }] },
+    ];
+    for (const decl of withMethod) {
+      const text = renderModule({ name: "pets", decls: [decl] });
+      assert.match(text, /^import typing$/m);
+      assert.match(text, /\(self: typing\.Self\) -> /);
+      assert.doesNotMatch(text, /def \w+\(self[,)]/);
+    }
   });
 
   it("checks the length of a nullable string only when it is set, and names it as a length", () => {
@@ -632,5 +724,155 @@ describe("tuples, type parameters and new types", () => {
 describe("pyString", () => {
   it("escapes quotes, backslashes and newlines", () => {
     assert.equal(pyString('a "b" \\ c\n'), '"a \\"b\\" \\\\ c\\n"');
+  });
+});
+
+describe("renderTestModule", () => {
+  /** A client of one `GET /pets/{id}` operation, in `module`, with the examples given. */
+  const clientOf = (module: string, examples?: PyExample[], auth?: string): PyModule => ({
+    name: module,
+    decls: [
+      {
+        kind: "client",
+        name: "AsyncPetsClient",
+        base: lib("typespec_python.http", "AsyncServiceClient"),
+        verbs: lib("typespec_python.verbs", "Verbs"),
+        location: lib("typespec_python.http", "Location"),
+        urlField: "pets_url",
+        url: "https://api.example.com",
+        exported: true,
+        methods: [
+          {
+            name: "get_pet",
+            params: [{ name: "id", type: builtin("str"), optional: false }],
+            returns: lib(module, "Pet"),
+            verb: "GET",
+            path: "/v1.0/pets/{id}",
+            classReturn: true,
+            ...(auth === undefined ? {} : { auth }),
+            ...(examples === undefined ? {} : { examples }),
+          },
+        ],
+      },
+    ],
+  });
+  const pet = (module: string): PyExample => ({
+    args: [{ name: "id", value: { kind: "str", value: "p1" } }],
+    response: {
+      body: { kind: "dict", entries: [{ key: "name", value: { kind: "str", value: "Rex" } }] },
+      result: {
+        kind: "object",
+        type: lib(module, "Pet"),
+        args: [{ name: "name", value: { kind: "str", value: "Rex" } }],
+      },
+    },
+  });
+
+  it("has no test module for a module without an example", () => {
+    assert.equal(renderTestModule(clientOf("pets")), undefined);
+  });
+
+  it("prints one test per example, which checks the request and the result", () => {
+    assert.equal(
+      renderTestModule(clientOf("shop.pets", [pet("shop.pets"), { doc: ["No body."], args: [] }])),
+      `from __future__ import annotations
+
+import typing
+import unittest
+
+import httpx
+
+import shop.pets
+
+
+class TestAsyncPetsClient(unittest.IsolatedAsyncioTestCase):
+    async def test_get_pet_1(self: typing.Self) -> None:
+        requests: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200, json={"name": "Rex"})
+
+        client = shop.pets.AsyncPetsClient(transport=httpx.MockTransport(answer))
+        async with client:
+            result = await client.get_pet(id="p1")
+
+        self.assertEqual(requests[0].method, "GET")
+        self.assertRegex(requests[0].url.path, "/v1\\\\.0/pets/.+$")
+        self.assertEqual(result, shop.pets.Pet(name="Rex"))
+
+    async def test_get_pet_2(self: typing.Self) -> None:
+        """No body."""
+        requests: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200)
+
+        client = shop.pets.AsyncPetsClient(transport=httpx.MockTransport(answer))
+        async with client:
+            await client.get_pet()
+
+        self.assertEqual(requests[0].method, "GET")
+        self.assertRegex(requests[0].url.path, "/v1\\\\.0/pets/.+$")
+`,
+    );
+  });
+
+  it("gives a local that an imported package would shadow a trailing underscore", () => {
+    const text = renderTestModule(clientOf("client", [pet("client")])) ?? "";
+    assert.ok(text.includes("import client\n"));
+    assert.ok(text.includes("        client_ = client.AsyncPetsClient(transport=httpx.MockTransport(answer))\n"));
+    assert.ok(text.includes('        async with client_:\n            result = await client_.get_pet(id="p1")\n'));
+    assert.ok(text.includes('        self.assertEqual(result, client.Pet(name="Rex"))\n'));
+  });
+
+  it("tests a client whose operation uses @useAuth through a subclass with empty credentials", () => {
+    const text = renderTestModule(clientOf("pets", [pet("pets")], "BearerAuth")) ?? "";
+    assert.ok(text.includes("import typing\nimport unittest\n"));
+    assert.ok(
+      text.includes(
+        "    class Client(pets.AsyncPetsClient):\n" +
+          '        """The client with empty credentials, which send a request as it is."""\n\n' +
+          "        @typing.override\n" +
+          "        def auth_for(self: typing.Self, scheme: str) -> httpx.Auth:\n" +
+          "            return httpx.Auth()\n\n" +
+          "    async def test_get_pet_1(self: typing.Self) -> None:\n",
+      ),
+    );
+    assert.ok(text.includes("        client = self.Client(transport=httpx.MockTransport(answer))\n"));
+  });
+
+  it("imports decimal for a decimal value", () => {
+    const example: PyExample = { args: [{ name: "id", value: { kind: "decimal", text: "1.5" } }] };
+    const text = renderTestModule(clientOf("pets", [example])) ?? "";
+    assert.ok(text.includes("import decimal\nimport typing\nimport unittest\n\nimport httpx\n\nimport pets\n"));
+    assert.ok(text.includes('            await client.get_pet(id=decimal.Decimal("1.5"))\n'));
+  });
+
+  it("annotates the self of a client's methods, and wraps a signature that is too long for one line", () => {
+    const text = renderModule(clientOf("pets"));
+    assert.ok(
+      text.includes(
+        "    @typing.override\n" +
+          "    def service_for(\n" +
+          "        self: typing.Self, url: str\n" +
+          "    ) -> type[typespec_python.http.AsyncServiceClient]:\n",
+      ),
+    );
+    assert.ok(text.includes("    async def get_pet(self: typing.Self, id: str) -> Pet:\n"));
+  });
+
+  it("ends a signature with only self that is too long for one line with a comma", () => {
+    const name = `get_${"a".repeat(60)}`;
+    const mod = clientOf("pets", [{ args: [] }]);
+    const [client] = mod.decls;
+    assert.equal(client.kind, "client");
+    if (client.kind !== "client") return;
+    client.methods[0] = { ...client.methods[0], name, params: [] };
+    assert.ok(renderModule(mod).includes(`    async def ${name}(\n        self: typing.Self,\n    ) -> Pet:\n`));
+    assert.ok(
+      renderTestModule(mod)?.includes(`    async def test_${name}_1(\n        self: typing.Self,\n    ) -> None:\n`),
+    );
   });
 });

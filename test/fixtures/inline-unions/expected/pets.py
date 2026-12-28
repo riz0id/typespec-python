@@ -46,15 +46,17 @@ class Page[T]:
 class Problem[T](builtins.Exception):
     detail: T
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
 class Clinic(typing.Protocol):
-    def admit(self, pet: Dog | Cat, *, note: str | None = None) -> Dog | Cat: ...
+    def admit(
+        self: typing.Self, pet: Dog | Cat, *, note: str | None = None
+    ) -> Dog | Cat: ...
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

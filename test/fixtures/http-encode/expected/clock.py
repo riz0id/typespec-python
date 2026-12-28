@@ -30,10 +30,10 @@ class ClockError(builtins.Exception):
         default=None, metadata={"header": "Retry-After", "encode": "seconds"}
     )
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -81,7 +81,9 @@ class AsyncClockClient(typespec_python.http.AsyncServiceClient):
     clock_url: str = "https://clock.example.com"
 
     @typing.override
-    def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
+    def service_for(
+        self: typing.Self, url: str
+    ) -> type[typespec_python.http.AsyncServiceClient]:
         return (
             AsyncClockClient
             if typespec_python.http.within(url, self.clock_url)
@@ -95,7 +97,7 @@ class AsyncClockClient(typespec_python.http.AsyncServiceClient):
             ClockError, response
         )
 
-    async def get_time(self) -> UnixSeconds:
+    async def get_time(self: typing.Self) -> UnixSeconds:
         """The response body takes the scalar's encoding.
 
         ``GET /time``
@@ -113,7 +115,7 @@ class AsyncClockClient(typespec_python.http.AsyncServiceClient):
         )
 
     async def get_orders(
-        self, *, since: UnixSeconds | None = None, limit: int | None = None
+        self: typing.Self, *, since: UnixSeconds | None = None, limit: int | None = None
     ) -> list[Order]:
         """A query parameter takes the scalar's encoding, and one takes its own.
 
@@ -137,7 +139,7 @@ class AsyncClockClient(typespec_python.http.AsyncServiceClient):
             },
         )
 
-    async def post_order(self, order: Order) -> Order:
+    async def post_order(self: typing.Self, order: Order) -> Order:
         """``POST /orders``"""
         return await self.call(
             typespec_python.verbs.Verbs.POST,

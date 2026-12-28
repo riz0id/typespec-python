@@ -237,6 +237,23 @@ export interface PyNewType {
  */
 export type PyLocation = "PATH" | "QUERY" | "QUERY_EXPLODE" | "QUERY_FLATTEN" | "HEADER" | "BODY" | "FIELD";
 
+/**
+ * One `@opExample` of a client method, which is one test of the module's test module. The test calls the method with
+ * `args` against a transport that answers with `response.body`, and compares what the method returns with
+ * `response.result`.
+ */
+export interface PyExample {
+  /** The example's title, then its description: the docstring of the test. */
+  doc?: PyDoc;
+  /** The argument of each parameter the example gives, in the order of the method's parameters. */
+  args: { name: string; value: PyDefault }[];
+  /**
+   * The example's return value: `body` is its JSON, written as a Python literal, and `result` is the value the method
+   * returns for it. Absent when the example gives none, so the transport answers with no body and nothing is compared.
+   */
+  response?: { body: PyDefault; result: PyDefault };
+}
+
 /** One operation of an HTTP client: a method that sends its request through `AsyncServiceClient.call`. */
 export interface PyClientMethod extends PyMethod {
   /** The HTTP verb, upper case: `GET`. */
@@ -265,6 +282,8 @@ export interface PyClientMethod extends PyMethod {
   auth?: string;
   /** The encoding of the response body, when it is not the default of its type. Written as `encoding="..."`. */
   encoding?: PyEncoding;
+  /** The operation's `@opExample`s that can be written as tests, in source order. Absent when it has none. */
+  examples?: PyExample[];
 }
 
 /**

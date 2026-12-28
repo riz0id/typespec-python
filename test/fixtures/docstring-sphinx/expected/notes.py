@@ -25,10 +25,10 @@ class Note:
 class NoteError(builtins.Exception):
     message: str
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -40,7 +40,9 @@ class AsyncNotesClient(typespec_python.http.AsyncServiceClient):
     notes_url: str = "https://notes.example.com"
 
     @typing.override
-    def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
+    def service_for(
+        self: typing.Self, url: str
+    ) -> type[typespec_python.http.AsyncServiceClient]:
         return (
             AsyncNotesClient
             if typespec_python.http.within(url, self.notes_url)
@@ -55,7 +57,7 @@ class AsyncNotesClient(typespec_python.http.AsyncServiceClient):
         )
 
     async def find_notes(
-        self, *, text: str | None = None, limit: int | None = None
+        self: typing.Self, *, text: str | None = None, limit: int | None = None
     ) -> list[Note]:
         """Find notes.
 
@@ -77,7 +79,7 @@ class AsyncNotesClient(typespec_python.http.AsyncServiceClient):
             locals(),
         )
 
-    async def get_note(self, id: str) -> Note:
+    async def get_note(self: typing.Self, id: str) -> Note:
         """Read one note.
 
         ``GET /notes/{id}``

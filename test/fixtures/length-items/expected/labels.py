@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import dataclasses
+import typing
 
 __all__ = [
     "Page",
@@ -17,7 +18,7 @@ class Page[T]:
     items: list[T]
     cursor: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if builtins.len(self.items) < 1:
             raise builtins.ValueError(
                 f"items length must be at least 1, got {builtins.len(self.items)}"
@@ -37,7 +38,7 @@ class ShapePolygon:
     #: TypeSpec int32: the range is not enforced.
     points: list[int]
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if builtins.len(self.points) < 3:
             raise builtins.ValueError(
                 f"points length must be at least 3, got {builtins.len(self.points)}"
@@ -65,7 +66,7 @@ class Tag:
     extra: list[int] | None
     a_name_that_is_long_enough_to_wrap_the_length_check_line: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if builtins.len(self.label) < 1:
             raise builtins.ValueError(
                 f"label length must be at least 1, got {builtins.len(self.label)}"

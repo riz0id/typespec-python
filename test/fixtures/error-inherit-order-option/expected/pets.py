@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import dataclasses
+import typing
 
 __all__ = [
     "DecoratorOrder",
@@ -24,10 +25,10 @@ class DecoratorOrder(builtins.Exception, Plain):
     __eq__ = builtins.object.__eq__
     __hash__ = builtins.object.__hash__
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -40,8 +41,8 @@ class OptionOrder(Plain, builtins.Exception):
     __eq__ = builtins.object.__eq__
     __hash__ = builtins.object.__hash__
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)

@@ -64,7 +64,9 @@ class RowApi(typespec_python.http.AsyncServiceClient):
     row_url: str = "https://rows.example.com"
 
     @typing.override
-    def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
+    def service_for(
+        self: typing.Self, url: str
+    ) -> type[typespec_python.http.AsyncServiceClient]:
         return (
             RowApi
             if typespec_python.http.within(url, self.row_url)
@@ -72,7 +74,7 @@ class RowApi(typespec_python.http.AsyncServiceClient):
         )
 
     async def get_rows(
-        self,
+        self: typing.Self,
         *,
         date: list[datetime.date] | Interval[datetime.date] | None = None,
         score: Interval[int] | None = None,

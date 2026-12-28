@@ -12,12 +12,12 @@ __all__ = [
 
 
 class Generic[T](typing.Protocol):
-    def fetch(self, id: str) -> T:
+    def fetch(self: typing.Self, id: str) -> T:
         """Reads one."""
 
 
 class Other(typing.Protocol):
-    def remove(self, id: str) -> None:
+    def remove(self: typing.Self, id: str) -> None:
         """Remove one."""
 
 
@@ -27,11 +27,11 @@ class Pet:
 
 
 class Shelf(typing.Protocol):
-    def read(self, id: str) -> Pet:
+    def read(self: typing.Self, id: str) -> Pet:
         """Reads one."""
 
-    def find(self, id: str) -> Pet:
+    def find(self: typing.Self, id: str) -> Pet:
         """Own doc."""
 
-    def remove(self, id: str) -> None:
+    def remove(self: typing.Self, id: str) -> None:
         """Remove one."""

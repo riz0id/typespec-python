@@ -3,6 +3,7 @@ from __future__ import annotations
 import builtins
 import dataclasses
 import decimal
+import typing
 
 __all__ = [
     "Account",
@@ -28,7 +29,7 @@ class Account:
     opened: str
     balance: decimal.Decimal
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return (
             "Account "
             f"{self.owner}"
@@ -62,7 +63,7 @@ class Entry:
     #: TypeSpec int32: the range is not enforced.
     value: int
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return f"{self.key}: {self.value}"
 
 
@@ -74,10 +75,10 @@ class Failure(builtins.Exception):
     code: int
     message: str
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return f"{self.code}: {self.message}"
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -91,7 +92,7 @@ class Formatted:
     ratio: float
     label: str
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return f"{{{self.name}}} {self.count:>4} {self.ratio:.2f} {self.label!r}"
 
 
@@ -103,7 +104,7 @@ class Page[T]:
     #: TypeSpec int32: the range is not enforced.
     count: int
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return f"{self.count} items"
 
 
@@ -113,7 +114,7 @@ class Quoted:
 
     word: str
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return f'"{self.word}" \\'
 
 
@@ -124,7 +125,7 @@ class Tagged:
     klass: str
     note: str | None = None
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return f"{self.klass} ({self.note})"
 
 
@@ -132,7 +133,7 @@ class Tagged:
 class Dog(Animal):
     kind: str
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return f"{self.name} the {self.kind}"
 
 
@@ -140,7 +141,7 @@ class Dog(Animal):
 class NotFound(Failure):
     id: str
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return f"not found: {self.id}"
 
 
@@ -148,5 +149,5 @@ class NotFound(Failure):
 class Puppy(Dog):
     """A subclass may carry its own format, which replaces the base's `__str__`."""
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return f"puppy {self.name}"

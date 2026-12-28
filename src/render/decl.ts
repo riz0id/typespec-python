@@ -22,6 +22,9 @@ import { pyString } from "./string.js";
 
 export { pyString };
 
+/** The first parameter of every method the emitter writes: `self`, annotated as the class it is called on. */
+export const SELF = "self: typing.Self";
+
 /** `"""`-delimited docstring lines at an indent. Backslashes and quotes are escaped. */
 export function docstring(doc: PyDoc, indent: string): string[] {
   const escaped = doc.map((line) => line.replace(/\\/g, "\\\\").replace(/"/g, '\\"'));
@@ -223,7 +226,7 @@ function renderChecks(field: PyField): string[] {
 function postInitLines(fields: PyField[], redeclares: boolean): string[] {
   const checks = fields.filter(hasChecks).flatMap(renderChecks);
   if (checks.length === 0 && !redeclares) return [];
-  return ["    def __post_init__(self) -> None:", ...(checks.length === 0 ? ["        pass"] : checks)];
+  return [`    def __post_init__(${SELF}) -> None:`, ...(checks.length === 0 ? ["        pass"] : checks)];
 }
 
 /**
@@ -232,6 +235,14 @@ function postInitLines(fields: PyField[], redeclares: boolean): string[] {
  */
 export function isRootError(decl: PyDataclass): boolean {
   return decl.errorRoot === true;
+}
+
+/**
+ * Whether a dataclass writes a method: a `__post_init__` for a check or a redeclared field, the methods of an error
+ * root, or the `__str__` of a `@python_str` format. A method annotates `self`, so its module imports `typing`.
+ */
+export function hasMethods(decl: PyDataclass): boolean {
+  return decl.fields.some(hasChecks) || (decl.redeclares ?? false) || isRootError(decl) || decl.str !== undefined;
 }
 
 /**
@@ -252,12 +263,14 @@ function errorMethodLines(hasModelBase: boolean, str: PyStrPart[] | undefined): 
   const identity = ["    __eq__ = builtins.object.__eq__", "    __hash__ = builtins.object.__hash__", ""];
   // A `@python_str` format replaces the repr, which is the default `__str__` of an error root.
   const text =
-    str === undefined ? ["    def __str__(self) -> str:", "        return builtins.repr(self)"] : strMethodLines(str);
+    str === undefined
+      ? [`    def __str__(${SELF}) -> str:`, "        return builtins.repr(self)"]
+      : strMethodLines(str);
   return [
     ...(hasModelBase ? identity : []),
     ...text,
     "",
-    "    def __reduce__(self) -> tuple[object, ...]:",
+    `    def __reduce__(${SELF}) -> tuple[object, ...]:`,
     "        return (type(self).__new__, (type(self),), self.__dict__)",
   ];
 }
@@ -300,7 +313,7 @@ function plainLiteral(text: string): string {
  * plain string, so its braces are written as they are.
  */
 export function strMethodLines(parts: PyStrPart[]): string[] {
-  const head = "    def __str__(self) -> str:";
+  const head = `    def __str__(${SELF}) -> str:`;
   const indent = "        return ";
   const text = parts.map((p) => ("text" in p ? p.text : "")).join("");
   if (parts.every((p) => "text" in p)) {
@@ -383,18 +396,16 @@ function renderEnum(decl: PyEnum): string[] {
 }
 
 /**
- * Parameters of a method after `self`. Python does not allow a required parameter after an optional
- * one, so the parameters from the first optional one on are keyword-only, after a `*`.
+ * A method signature. Without a docstring the body is `...` after the signature, on its last line, as `ruff format`
+ * writes it.
  */
-function renderParams(params: PyMethod["params"], ctx: RenderContext): string {
-  return ["self", ...paramTexts(params, ctx)].join(", ");
-}
-
-/** A method signature. Without a docstring the body is `...` on the same line, as `ruff format` writes it. */
 function renderMethod(method: PyMethod, ctx: RenderContext): string[] {
-  const signature = `    def ${method.name}(${renderParams(method.params, ctx)}) -> ${renderType(method.returns, ctx)}:`;
-  if (method.doc) return [signature, ...docstring(method.doc, "        ")];
-  return [`${signature} ...`];
+  const params = [SELF, ...paramTexts(method.params, ctx)];
+  const returns = renderType(method.returns, ctx);
+  if (method.doc) {
+    return [...defLines("    ", `def ${method.name}`, params, returns), ...docstring(method.doc, "        ")];
+  }
+  return defLines("    ", `def ${method.name}`, params, returns, " ...");
 }
 
 function renderProtocol(decl: PyProtocol, ctx: RenderContext): string[] {
@@ -424,22 +435,30 @@ function renderNewType(decl: PyNewType, ctx: RenderContext): string[] {
 
 /**
  * A `def` statement at `indent`, laid out as `ruff format` writes it: on one line when it fits, else with its parameters
- * on one line of their own, else one parameter per line. The parameters after the first optional one are keyword-only.
+ * on one line of their own, else one parameter per line. A single parameter that does not fit on the first line is
+ * written with a trailing comma. `trailing` follows the signature on its last line: ` ...` for a body of `...`.
  */
-function defLines(indent: string, head: string, params: readonly string[], returns: string): string[] {
-  return layoutLines(
-    indent,
-    "",
-    group(
-      `${head}(`,
-      `) -> ${returns}:`,
-      params.map((p) => plain(atom(p))),
-    ),
-    "",
-  );
+export function defLines(
+  indent: string,
+  head: string,
+  params: readonly string[],
+  returns: string,
+  trailing: string = "",
+): string[] {
+  const signature: Doc = {
+    kind: "group",
+    open: `${head}(`,
+    close: `) -> ${returns}:`,
+    items: params.map((p) => plain(atom(p))),
+    exploded: params.length === 1,
+  };
+  return layoutLines(indent, "", signature, trailing);
 }
 
-/** The parameters of a method after `self`, each as it is written, with `*` before the first optional one. */
+/**
+ * The parameters of a method after `self`, each as it is written. Python does not allow a required parameter after an
+ * optional one, so the parameters from the first optional one on are keyword-only, after a `*`.
+ */
 function paramTexts(params: PyMethod["params"], ctx: RenderContext): string[] {
   const parts: string[] = [];
   const firstOptional = params.findIndex((p) => p.optional);
@@ -466,7 +485,7 @@ function responseTypeExpr(type: PyType, ctx: RenderContext): string {
  */
 function renderClientMethod(method: PyClientMethod, decl: PyClient, ctx: RenderContext): string[] {
   const returns = renderType(method.returns, ctx);
-  const signature = defLines("    ", `async def ${method.name}`, ["self", ...paramTexts(method.params, ctx)], returns);
+  const signature = defLines("    ", `async def ${method.name}`, [SELF, ...paramTexts(method.params, ctx)], returns);
   const args: Item[] = [
     `${renderType(decl.verbs, ctx)}.${method.verb}`,
     `self.${decl.urlField} + ${pyString(method.path)}`,
@@ -525,7 +544,7 @@ function renderClient(decl: PyClient, ctx: RenderContext): string[] {
   const flatChoice = `        return ${choice.join(" ")}`;
   const serviceFor = [
     "    @typing.override",
-    ...defLines("    ", "def service_for", ["self", "url: str"], `type[${base}]`),
+    ...defLines("    ", "def service_for", [SELF, "url: str"], `type[${base}]`),
     ...(flatChoice.length <= LINE_LENGTH
       ? [flatChoice]
       : ["        return (", ...choice.map((part) => `            ${part}`), "        )"]),

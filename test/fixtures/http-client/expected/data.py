@@ -38,10 +38,10 @@ class DataError(builtins.Exception):
 
     error: str
 
-    def __str__(self) -> str:
+    def __str__(self: typing.Self) -> str:
         return builtins.repr(self)
 
-    def __reduce__(self) -> tuple[object, ...]:
+    def __reduce__(self: typing.Self) -> tuple[object, ...]:
         return (type(self).__new__, (type(self),), self.__dict__)
 
 
@@ -94,7 +94,9 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
     data_url: str = "https://data-api.polymarket.com"
 
     @typing.override
-    def service_for(self, url: str) -> type[typespec_python.http.AsyncServiceClient]:
+    def service_for(
+        self: typing.Self, url: str
+    ) -> type[typespec_python.http.AsyncServiceClient]:
         return (
             AsyncDataClient
             if typespec_python.http.within(url, self.data_url)
@@ -109,7 +111,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
         )
 
     async def get_positions(
-        self,
+        self: typing.Self,
         *,
         user: Address | None = None,
         condition: list[ConditionId] | None = None,
@@ -138,7 +140,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
         )
 
     async def get_value(
-        self, user: Address, *, condition: list[ConditionId] | None = None
+        self: typing.Self, user: Address, *, condition: list[ConditionId] | None = None
     ) -> Envelope[PortfolioValue]:
         """The value of a wallet's positions.
 
@@ -153,7 +155,11 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
         )
 
     async def get_position(
-        self, id: str, *, tag: list[str] | None = None, sort_by: str | None = None
+        self: typing.Self,
+        id: str,
+        *,
+        tag: list[str] | None = None,
+        sort_by: str | None = None,
     ) -> Envelope[Position]:
         """``GET /v2/positions/{id}``"""
         return await self.call(
@@ -169,7 +175,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
         )
 
     async def create_position(
-        self, *, request_id: str | None = None, user: Address, size: float
+        self: typing.Self, *, request_id: str | None = None, user: Address, size: float
     ) -> Position:
         """Open a position.
 
@@ -188,7 +194,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
             },
         )
 
-    async def delete_position(self, id: str) -> None:
+    async def delete_position(self: typing.Self, id: str) -> None:
         """``DELETE /v2/positions/{id}``"""
         await self.call(
             typespec_python.verbs.Verbs.DELETE,
@@ -198,7 +204,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
             locals(),
         )
 
-    async def get_status(self) -> PositionStatus:
+    async def get_status(self: typing.Self) -> PositionStatus:
         """``GET /v2/status``"""
         return await self.call(
             typespec_python.verbs.Verbs.GET,
@@ -208,7 +214,7 @@ class AsyncDataClient(typespec_python.http.AsyncServiceClient):
             locals(),
         )
 
-    async def get_summary(self) -> PortfolioValue | Address:
+    async def get_summary(self: typing.Self) -> PortfolioValue | Address:
         """``GET /v2/summary``"""
         return typing.cast(
             PortfolioValue | Address,

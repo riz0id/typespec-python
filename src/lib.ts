@@ -123,6 +123,12 @@ export const $lib = createTypeSpecLibrary({
         default: paramMessage`Generated module "${"module"}" cannot also be a package: module "${"child"}" is generated inside it. Move one of them to another namespace.`,
       },
     },
+    "test-module-conflict": {
+      severity: "error",
+      messages: {
+        default: paramMessage`The tests of module "${"module"}" are written to "${"test"}", which is also a generated module or package. Rename one of the namespaces.`,
+      },
+    },
     "module-cycle": {
       severity: "error",
       messages: {

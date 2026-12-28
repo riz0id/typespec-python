@@ -10,7 +10,7 @@ __all__ = [
 
 
 class NoteStore(typing.Protocol):
-    def put(self, note: notes.Note) -> notes.Note:
+    def put(self: typing.Self, note: notes.Note) -> notes.Note:
         """Store a note.
 
         :returns: The stored note.

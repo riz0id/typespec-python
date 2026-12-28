@@ -352,13 +352,15 @@ def place(
     wire: Wire | None = None,
 ) -> tuple[Location, str, str | None, str | None]:
     """
-    The location, wire name, encoding and separator of an argument: from ``wire``, or else the default.
+    The location, wire name, encoding and separator of an argument: from
+    ``wire``, or else the default.
 
     :param name: The name of the argument.
     :param url: The URL, with a ``{name}`` placeholder for each path parameter.
-    :param wire: The location and wire name of each argument that does not take the default, its encoding, and the
-        separator of a flattened one.
-    :returns: The location, the wire name, the ``Encoding`` or ``None``, and the separator or ``None``.
+    :param wire: The location and wire name of each argument that does not take
+        the default, its encoding, and the separator of a flattened one.
+    :returns: The location, the wire name, the ``Encoding`` or ``None``, and the
+        separator or ``None``.
     """
 
     if wire is not None and name in wire:
@@ -376,7 +378,8 @@ def place(
 
 def request_note(response: httpx.Response) -> str:
     """
-    The note an error gets, naming its request and status: ``GET https://api.example.com/v2/x -> 404``.
+    The note an error gets, naming its request and status:
+    ``GET https://api.example.com/v2/x -> 404``.
 
     :param response: The error response.
     :returns: The note.

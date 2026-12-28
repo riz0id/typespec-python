@@ -8,12 +8,12 @@ A [TypeSpec](https://typespec.io) emitter that generates Python from TypeSpec.
 nix develop --command npm install       # TypeSpec compiler, TypeScript, Node type definitions
 nix develop --command npm run build     # compile src/ and test/ to dist/
 nix develop --command npm test          # unit, golden and diagnostic tests
-nix develop --command npm run test:py   # ty, ruff and an import of every golden module; the runtime's tests
+nix develop --command npm run test:py   # ty, ruff, an import and the generated tests of every golden tree; the runtime's tests
 nix develop --command npm run check     # format check, lint, build, tests and Python checks, in order
 ```
 
 - The golden tests compile each fixture in `test/fixtures/<name>/` and compare the emitted files with `expected/` byte for byte. A fixture with a `diagnostics.json` also lists the diagnostic codes it must produce.
-- `npm run test:py` checks the HTTP runtime in `python/` and each golden tree as Python: `ty check`, `ruff check`, `ruff format --check`, and an import of every module. It also runs the runtime's unit tests.
+- `npm run test:py` checks the HTTP runtime in `python/` and each golden tree as Python: `ty check`, `ruff check`, `ruff format --check`, and an import of every module. A golden tree with a generated test module, such as `http-examples`, also has its tests run, so its client is called. It also runs the runtime's unit tests.
 
 ### Formatting and linting
 
@@ -55,6 +55,8 @@ Output goes to `tsp-output/typespec-python/`. Each namespace becomes a module at
 If the emitter reports an error, it writes no files.
 
 The generated code uses only the standard library, and needs Python 3.12 or later (PEP 695 generics and `type` aliases). A module with a template parameter default, such as `model Page<T = string>`, needs Python 3.13 (PEP 696). The exception is an HTTP client, described below.
+
+Every method the emitter writes annotates `self` as `typing.Self`, as in `def __post_init__(self: typing.Self) -> None:`. That holds for the methods of a dataclass, a protocol, a client and a generated test.
 
 ### HTTP clients
 
@@ -113,6 +115,51 @@ client.data_url = "https://data.example.com"
 
   The separator is `"."`, or the argument of `@flatten(":")`. Each field is written as a query parameter of its type is, with its own `@encode`, so a list is comma-joined. A value of the parameter that is not the model is written as a plain query parameter. In a JSON body or a response the model is nested as usual.
 - **Dates and times:** a `datetime.datetime` is written as RFC 3339 text, with `Z` for UTC. A naive one has no timezone to write, so sending it raises `ValueError`.
+- **Tests from examples:** each `@opExample` on an operation of a client becomes a test of its method. The tests of a module's clients are written beside the module, to `test_data.py` for `data.py`, with one `unittest` test case per client:
+
+  ```typespec
+  @opExample(
+    #{ parameters: #{ user: "0xabc" }, returnType: #{ data: #{ user: "0xabc", value: 12.5 } } },
+    #{ title: "A wallet's value." }
+  )
+  @route("/value")
+  @get
+  get_value(@query user: Address): Envelope<PortfolioValue> | DataError;
+  ```
+
+  ```python
+  class TestAsyncDataClient(unittest.IsolatedAsyncioTestCase):
+      async def test_get_value_1(self: typing.Self) -> None:
+          """A wallet's value."""
+          requests: list[httpx.Request] = []
+
+          def answer(request: httpx.Request) -> httpx.Response:
+              requests.append(request)
+              return httpx.Response(200, json={"data": {"user": "0xabc", "value": 12.5}})
+
+          client = data.AsyncDataClient(transport=httpx.MockTransport(answer))
+          async with client:
+              result = await client.get_value(user=data.Address("0xabc"))
+
+          self.assertEqual(requests[0].method, "GET")
+          self.assertRegex(requests[0].url.path, "/value$")
+          self.assertEqual(
+              result,
+              data.Envelope[data.PortfolioValue](
+                  data=data.PortfolioValue(user=data.Address("0xabc"), value=12.5)
+              ),
+          )
+  ```
+
+  Run them in the output directory with `python -m unittest`. They need the runtime and send nothing over the network. A test passes when the generated client and the runtime handle the example. It cannot tell whether the real service answers that way.
+
+  - **The call:** every parameter the example gives is passed by keyword.
+  - **The response:** the transport answers 200 with the example's `returnType` as JSON, which the compiler writes, so an `@encodedName` or `@encode` applies to it. An example without a `returnType` is answered with no body, and only its request is checked.
+  - **The checks:** the request's verb, its path against the route, and what the method returns against the `returnType` written as Python.
+  - **Names:** a test is `test_<method>_<n>`, numbered from 1 in source order, and the example's title and description are its docstring.
+  - **Auth:** a client with an example on an operation that uses `@useAuth` is tested through a subclass whose `auth_for` returns `httpx.Auth()`, which sends the request as it is.
+  - **Skipped examples:** an example that cannot be written as a test is skipped with an `unsupported-decorator` warning. That is one that leaves out a required parameter; one whose return value is the `@error` model, or a response with `@statusCode`, `@header` or `@body` properties; and one with a value that has no Python form, such as a date built with `fromISO`, an object typed by a union other than `T | null`, or an object of an `@extern_python` model.
+  - **Long numbers:** the JSON body holds a number as a float, so a `decimal` example with more than about 17 digits fails its test unless the field is sent as text with `@encode(string)`.
 
 A spec that imports `@typespec/http` must be able to resolve it, like `typespec-python` itself, from a `node_modules` next to or above it. A project that links this package into its `node_modules` links `node_modules/@typespec` from this package too.
 
@@ -177,6 +224,8 @@ In a program that imports `@typespec/http`, `@encodedName("application/json", ..
 
 `@flatten` on a model, also only with `@typespec/http`, writes it as one query parameter per field when it is the value of a `@query` parameter, as "HTTP clients" describes. `@flatten(":")` sets the separator, which is `"."` otherwise. A copy made with `is` is flattened as its source is. Every field must be a scalar, an enum, a literal, a union of those or an array of those.
 
+`@opExample` on an operation of an HTTP client becomes a test of the method in the module's test module, as "HTTP clients" describes. On an operation of any other interface it is skipped with a warning.
+
 Every other decorator is skipped with an `unsupported-decorator` warning.
 
 ## Using the emitter as a library
@@ -197,7 +246,7 @@ if (output !== undefined) {
 
 `generatePython` returns the generated modules in memory and writes nothing. It returns `undefined` when an error was reported. Its optional third argument is a sink that receives the collector's diagnostics, in place of reporting them on the program.
 
-The root exports the IR types (`PyModule`, `PyDecl`, ...), the renderer (`renderModule`), the collector (`collectProgram`, `CollectContext`), the analysis passes, the decorator readers (`getPythonName`, `getPythonEnumBase`, `getExternPython`, `getPythonStr`, `getFlatten`, `getValueBounds`, `getLengthBounds`, `getItemBounds`, `isSecretProperty`), the naming rules and the scalar table (`SCALARS`). Modules can also be imported by path, such as `typespec-python/collect/context`.
+The root exports the IR types (`PyModule`, `PyDecl`, ...), the renderers (`renderModule`, and `renderTestModule` for a module's test module, which `outputFiles` includes), the collector (`collectProgram`, `CollectContext`), the analysis passes, the decorator readers (`getPythonName`, `getPythonEnumBase`, `getExternPython`, `getPythonStr`, `getFlatten`, `getValueBounds`, `getLengthBounds`, `getItemBounds`, `isSecretProperty`), the naming rules and the scalar table (`SCALARS`). Modules can also be imported by path, such as `typespec-python/collect/context`.
 
 These are our recommendations. Nothing is blocked, and each has a reason:
 
@@ -225,7 +274,8 @@ The root's exports follow semver from 1.0. Module paths, and the collector and a
 - `unsupported-constraint`: A template parameter's `extends` constraint has no Python bound: an object type or a value of one, `numeric`, or a constraint that names another parameter.
 - `module-cycle`: Two generated modules import each other.
 - `module-conflict`: A generated module has generated submodules, so it would have to be both a file and a package. Move one of the namespaces.
-- `invalid-extern-python`: An `@extern_python` path is not a dotted path of valid identifiers, its module is generated by the project or sits inside a generated module or contains one, or it is combined with `@python_name` or `@python_enum`.
+- `test-module-conflict`: The test module of a module whose client has an `@opExample`, such as `test_data` for `data`, is also a generated module or a package of generated modules. Rename one of the namespaces.
+- `invalid-extern-python`: An `@extern_python` path is not a dotted path of valid identifiers, its module is generated by the project (a test module included) or sits inside a generated module or contains one, or it is combined with `@python_name` or `@python_enum`.
 - `invalid-python-str`: A `@python_str` format is not valid for its model: a placeholder names a property the model does not have, a `@secret` property or a property of an `@extern_python` base, a placeholder is positional or has attribute, index or call syntax, or a brace is unbalanced.
 - `http-no-server`: A `@service` namespace that has an HTTP client has no `@server`, so the client has no URL.
 - `http-error-models`: An HTTP client's operations name more than one `@error` model. A client decodes every error response as one model.
@@ -236,6 +286,6 @@ The root's exports follow semver from 1.0. Module paths, and the collector and a
 
 - `lossy-mapping`: A type such as `numeric`, `offsetDateTime` or `duration` cannot represent every value. Each field, union variant, operation parameter or return type, or alias that uses that type gets a docstring note.
 - `unsupported-declaration`: A declaration has no mapping (a templated `scalar`, unless it is `@extern_python`; a top-level `op` that no interface copies; a templated alias; an alias of an object) and is skipped.
-- `unsupported-decorator`: A decorator with no Python meaning on its target is skipped. The ones with a meaning are listed in the Decorators section above, each on the targets it names. Also skipped: `@python_name` on a namespace, which has no Python name to set; a bound on a date, a type parameter, an operation parameter or a union expression other than `T | null`; and an `@example` on a template declaration, or one that cannot be written as JSON.
+- `unsupported-decorator`: A decorator with no Python meaning on its target is skipped. The ones with a meaning are listed in the Decorators section above, each on the targets it names. Also skipped: `@python_name` on a namespace, which has no Python name to set; a bound on a date, a type parameter, an operation parameter or a union expression other than `T | null`; an `@example` on a template declaration, or one that cannot be written as JSON; and an `@opExample` that cannot be written as a test, as "HTTP clients" describes.
 - `unsupported-directive`: A directive is skipped: `#suppress` anywhere, or `#deprecated` on a member.
 - `uninstantiated-operation`: A templated operation is never instantiated, so it is omitted.

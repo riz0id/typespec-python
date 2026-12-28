@@ -66,7 +66,7 @@ type On = Flag
 
 
 class Vet(typing.Protocol):
-    def weigh(self, id: ids.PetId) -> Weight: ...
+    def weigh(self: typing.Self, id: ids.PetId) -> Weight: ...
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -94,7 +94,7 @@ class Cat:
     on: On = True
     flags: list[Flag] = dataclasses.field(default_factory=lambda: [True])
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.age < 0:
             raise builtins.ValueError(f"age must be at least 0, got {self.age!r}")
         if self.age > 40:

@@ -117,6 +117,21 @@ function unsupportedDefault(ctx: CollectContext, prop: ModelProperty, feature: s
   return undefined;
 }
 
+/**
+ * Where a value is written, which decides what a value with no Python form does. `unsupported` is told why, and
+ * returns `undefined`. `owner` is the model a default's property is declared in, whose class the default cannot
+ * construct; a value that is not a default has none.
+ */
+export interface ValueSite {
+  unsupported(feature: string): undefined;
+  owner?: Model;
+}
+
+/** The site of a property's default: a value with no Python form is reported on the property. */
+function defaultSite(ctx: CollectContext, prop: ModelProperty, owner: Model): ValueSite {
+  return { unsupported: (feature) => unsupportedDefault(ctx, prop, feature), owner };
+}
+
 /** The type a default is checked against once `null` is taken out of `T | null`. Any other union has none. */
 function withoutNull(type: Type): Type | undefined {
   return type.kind === "Union" ? nullableInner(type) : type;
@@ -150,17 +165,16 @@ function scalarValue(
 }
 
 /**
- * The Python value of a default. `expected` is the TypeSpec type the value must fit: the property's type, or the
- * element type, value type or property type inside a collection or object. A number is kept as its exact text, and a
- * `decimal` type takes a `decimal.Decimal`. `owner` is the model the property is declared in. A value with no Python
- * form is reported, and `undefined` is returned.
+ * The Python value of a TypeSpec value: a property's default, or a value of an `@opExample`. `expected` is the TypeSpec
+ * type the value must fit: the property's type, or the element type, value type or property type inside a collection or
+ * object. A number is kept as its exact text, and a `decimal` type takes a `decimal.Decimal`. A value with no Python
+ * form is given to the site, and `undefined` is returned.
  */
-function convertValue(
+export function convertValue(
   ctx: CollectContext,
-  prop: ModelProperty,
+  site: ValueSite,
   value: DefaultValue,
   expected: Type,
-  owner: Model,
 ): PyDefault | undefined {
   switch (value.valueKind) {
     case "StringValue":
@@ -185,13 +199,11 @@ function convertValue(
       return { kind: "member", enum: enumType, name };
     }
     case "ArrayValue":
-      return convertArray(ctx, prop, value, expected, owner);
+      return convertArray(ctx, site, value, expected);
     case "ObjectValue":
-      return convertObject(ctx, prop, value, expected, owner);
+      return convertObject(ctx, site, value, expected);
     default:
-      return unsupportedDefault(
-        ctx,
-        prop,
+      return site.unsupported(
         "A default value that is not a string, number, boolean, null, enum member, array or object",
       );
   }
@@ -202,17 +214,15 @@ function convertValue(
  */
 function convertTupleDefault(
   ctx: CollectContext,
-  prop: ModelProperty,
+  site: ValueSite,
   value: ArrayDefault,
   types: readonly Type[],
-  owner: Model,
 ): PyDefault | undefined {
   const items: PyDefault[] = [];
   for (const [i, item] of value.values.entries()) {
     const type = types[i];
-    if (type === undefined)
-      return unsupportedDefault(ctx, prop, "An array default with more items than its tuple type");
-    const converted = convertValue(ctx, prop, item, type, owner);
+    if (type === undefined) return site.unsupported("An array default with more items than its tuple type");
+    const converted = convertValue(ctx, site, item, type);
     if (converted === undefined) return undefined;
     items.push(converted);
   }
@@ -225,25 +235,22 @@ function convertTupleDefault(
  */
 function convertArray(
   ctx: CollectContext,
-  prop: ModelProperty,
+  site: ValueSite,
   value: ArrayDefault,
   expected: Type,
-  owner: Model,
 ): PyDefault | undefined {
   const target = withoutNull(expected);
-  if (target?.kind === "Tuple") return convertTupleDefault(ctx, prop, value, target.values, owner);
+  if (target?.kind === "Tuple") return convertTupleDefault(ctx, site, value, target.values);
   if (target?.kind !== "Model" || !isArrayOf(ctx, target)) {
-    return unsupportedDefault(
-      ctx,
-      prop,
+    return site.unsupported(
       "An array default of a type that is not an array or a tuple, such as a union other than `T | null`",
     );
   }
   const elem = elementOf(target);
-  if (elem === undefined) return unsupportedDefault(ctx, prop, "An array default of an array with no element type");
+  if (elem === undefined) return site.unsupported("An array default of an array with no element type");
   const items: PyDefault[] = [];
   for (const item of value.values) {
-    const converted = convertValue(ctx, prop, item, elem, owner);
+    const converted = convertValue(ctx, site, item, elem);
     if (converted === undefined) return undefined;
     items.push(converted);
   }
@@ -257,27 +264,22 @@ function convertArray(
  */
 function convertObject(
   ctx: CollectContext,
-  prop: ModelProperty,
+  site: ValueSite,
   value: ObjectDefault,
   expected: Type,
-  owner: Model,
 ): PyDefault | undefined {
   const target = withoutNull(expected);
   if (target?.kind !== "Model" || isAnonymousModel(target)) {
-    return unsupportedDefault(ctx, prop, "An object default of a type that is not a named model or a Record");
+    return site.unsupported("An object default of a type that is not a named model or a Record");
   }
-  if (isRecordOf(ctx, target)) return convertRecord(ctx, prop, value, target, owner);
+  if (isRecordOf(ctx, target)) return convertRecord(ctx, site, value, target);
 
   if (!ctx.isProject(target) || getExternPython(ctx.program, target) !== undefined) {
-    return unsupportedDefault(
-      ctx,
-      prop,
-      "An object default of a model that is not generated, such as an @extern_python model",
-    );
+    return site.unsupported("An object default of a model that is not generated, such as an @extern_python model");
   }
   const self = lookupEntry(ctx, target);
-  if (self !== undefined && self === lookupEntry(ctx, owner)) {
-    return unsupportedDefault(ctx, prop, "An object default that constructs the model it is a property of");
+  if (site.owner !== undefined && self !== undefined && self === lookupEntry(ctx, site.owner)) {
+    return site.unsupported("An object default that constructs the model it is a property of");
   }
   const klass = toPyType(ctx, target);
   if (klass?.kind !== "con") return undefined;
@@ -286,14 +288,14 @@ function convertObject(
   for (const [key, entry] of value.properties) {
     const field = [...walkPropertiesInherited(target)].find((p) => p.name === key);
     if (field === undefined) {
-      return unsupportedDefault(ctx, prop, "An object default that sets a property the model does not declare");
+      return site.unsupported("An object default that sets a property the model does not declare");
     }
     if (isNeverType(field.type)) {
-      return unsupportedDefault(ctx, prop, "An object default that sets a property of type never");
+      return site.unsupported("An object default that sets a property of type never");
     }
     const name = valueLevelName(ctx, field, key);
     if (name === undefined) return undefined;
-    const converted = convertValue(ctx, prop, entry.value, field.type, owner);
+    const converted = convertValue(ctx, site, entry.value, field.type);
     if (converted === undefined) return undefined;
     args.push({ name, value: converted });
   }
@@ -303,16 +305,15 @@ function convertObject(
 /** An object default of a `Record<T>`: a dict, with each value converted against `T`. */
 function convertRecord(
   ctx: CollectContext,
-  prop: ModelProperty,
+  site: ValueSite,
   value: ObjectDefault,
   record: Model,
-  owner: Model,
 ): PyDefault | undefined {
   const elem = elementOf(record);
-  if (elem === undefined) return unsupportedDefault(ctx, prop, "An object default of a Record with no value type");
+  if (elem === undefined) return site.unsupported("An object default of a Record with no value type");
   const entries: { key: string; value: PyDefault }[] = [];
   for (const [key, entry] of value.properties) {
-    const converted = convertValue(ctx, prop, entry.value, elem, owner);
+    const converted = convertValue(ctx, site, entry.value, elem);
     if (converted === undefined) return undefined;
     entries.push({ key, value: converted });
   }
@@ -374,7 +375,7 @@ function classVarDefault(
     }
     const name = valueLevelName(ctx, field, field.name);
     if (name === undefined) return undefined;
-    const value = convertValue(ctx, prop, field.defaultValue, field.type, instance);
+    const value = convertValue(ctx, defaultSite(ctx, prop, instance), field.defaultValue, field.type);
     if (value === undefined) return undefined;
     args.push({ name, value });
   }
@@ -451,7 +452,9 @@ export function convertFields(ctx: CollectContext, model: Model, module: string,
       continue;
     }
     const defaultValue =
-      prop.defaultValue === undefined ? undefined : convertValue(ctx, prop, prop.defaultValue, prop.type, model);
+      prop.defaultValue === undefined
+        ? undefined
+        : convertValue(ctx, defaultSite(ctx, prop, model), prop.defaultValue, prop.type);
     if (prop.defaultValue !== undefined && defaultValue === undefined) {
       failed = true;
       continue;

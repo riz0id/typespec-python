@@ -16,6 +16,7 @@ export * from "./generate.js";
 export * from "./ir.js";
 export * from "./render/decl.js";
 export * from "./render/module.js";
+export * from "./render/test.js";
 export * from "./render/type.js";
 
 // TypeSpec to Python collection and analysis.
@@ -27,6 +28,7 @@ export * from "./collect/naming.js";
 export * from "./collect/type-expr.js";
 export * from "./collect/constraints.js";
 export * from "./collect/docs.js";
+export * from "./collect/examples.js";
 export * from "./collect/model.js";
 export * from "./collect/enum.js";
 export * from "./collect/union.js";

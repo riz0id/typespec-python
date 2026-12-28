@@ -50,7 +50,7 @@ type Result[T, E = str] = ResultOk[T, E] | ResultErr[T, E]
 
 
 class Reader[T: Pet = Pet, K = typing.Literal["id", "name"]](typing.Protocol):
-    def read(self, key: K) -> T: ...
+    def read(self: typing.Self, key: K) -> T: ...
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

@@ -67,7 +67,7 @@ type Shape = ShapeCircle | ShapeSquare
 
 
 class Store(typing.Protocol):
-    def get(self, id: str) -> Pet:
+    def get(self: typing.Self, id: str) -> Pet:
         """Gets a pet by id.
 
         :returns: The pet with the id.
@@ -75,7 +75,7 @@ class Store(typing.Protocol):
         :raises: Not found, or the id is malformed.
         """
 
-    def remove(self, id: str) -> None:
+    def remove(self: typing.Self, id: str) -> None:
         """
         :returns: Nothing.
         """

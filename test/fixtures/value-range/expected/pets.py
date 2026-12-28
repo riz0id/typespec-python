@@ -3,6 +3,7 @@ from __future__ import annotations
 import builtins
 import dataclasses
 import decimal
+import typing
 
 __all__ = [
     "Cat",
@@ -34,7 +35,7 @@ class Cat:
     offset: int
     name: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.lives < 1:
             raise builtins.ValueError(f"lives must be at least 1, got {self.lives!r}")
         if self.lives > 9:
@@ -66,7 +67,7 @@ class Counter:
     #: TypeSpec int32: the range is not enforced.
     number_of_lives_remaining_after_the_last_check_in_days: int | None = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.number_of_lives_remaining_after_the_last_check < 1:
             raise builtins.ValueError(
                 f"number_of_lives_remaining_after_the_last_check must be at least 1, got {self.number_of_lives_remaining_after_the_last_check!r}"
@@ -94,7 +95,7 @@ class Gauge:
     level: decimal.Decimal | None = None
     ratio: decimal.Decimal
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.reading <= 0:
             raise builtins.ValueError(
                 f"reading must be greater than 0, got {self.reading!r}"
@@ -117,7 +118,7 @@ class Page[T]:
     count: int
     items: list[T]
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.count < 1:
             raise builtins.ValueError(f"count must be at least 1, got {self.count!r}")
 
@@ -126,7 +127,7 @@ class Page[T]:
 class ShapeCircle:
     radius: float
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.radius < 0:
             raise builtins.ValueError(f"radius must be at least 0, got {self.radius!r}")
 
@@ -156,7 +157,7 @@ class Tabby:
     offset: int
     name: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.lives < 1:
             raise builtins.ValueError(f"lives must be at least 1, got {self.lives!r}")
         if self.lives > 9:
@@ -186,7 +187,7 @@ class Kitten(Cat):
     #: TypeSpec uint8: the range is not enforced.
     lives: int
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: typing.Self) -> None:
         if self.lives > 3:
             raise builtins.ValueError(f"lives must be at most 3, got {self.lives!r}")
         if self.age is not None and self.age < 0:
